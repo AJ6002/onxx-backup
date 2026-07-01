@@ -1,0 +1,111 @@
+# Phase 2 — Production Safety Layer Implementation Plan (Revised)
+
+This document is the revised implementation plan for the **Production Safety Layer** of the WP500 Edge AI Runtime. It has been updated to address 20 key architectural, validation, and safety weaknesses identified in the initial draft.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Transactional Atomic Promotion & Warm-up Verification:**
+> We have redefined the promotion sequence. A model is only marked as the new `Active` model and promoted to the `LKG` (Last-Known-Good) slot after:
+> 1. It successfully loads into the native ONNX JNI session.
+> 2. It successfully executes a local **warm-up inference** run without triggering native errors.
+> 3. The new pointers are written to disk using atomic temporary-write-and-rename operations and verified immediately via a read-back check.
+
+> [!WARNING]
+> **Startup Reload Execution Thread:**
+> To prevent application startup blocking or context timeouts, the reload sequence is moved out of `@PostConstruct` and bound to Spring's `ApplicationReadyEvent` listener, allowing health check endpoints to boot immediately.
+
+---
+
+## Proposed Mitigations & Architecture
+
+The 20 identified weaknesses are resolved through the following mitigations:
+
+| ID | Weakness Identified | Resolution & Design |
+| :--- | :--- | :--- |
+| **1** | Non-atomic pointer writes | Use atomic writes: write to `active-pointer.json.tmp`, perform `FileChannel.force(true)` (fsync), close, and atomically rename via `Files.move(..., ATOMIC_MOVE)`. |
+| **2** | Non-transactional activation | Execute JNI loading and warm-up *before* writing any pointer files. Only swap disk pointers after memory load succeeds. |
+| **3** | Startup recovery catches only `IOException` | Catch `Throwable` (broadest boundary) on startup to intercept `OrtException`, `UnsatisfiedLinkError`, `OutOfMemoryError`, and JNI native crashes. |
+| **4** | No deployment state persistence | Write a `deployment-state.json` file (e.g. `DOWNLOADING`, `EXTRACTING`). On boot, if an interrupted state is found, clean up temp files and mark status as degraded. |
+| **5** | Rollback single point of failure | If `lkg-pointer.json` is missing or corrupt, fallback to unloading all sessions and booting in a clean `UNREGISTERED` state. |
+| **6** | No package reference counting | Implement a folder cleanup retention policy: delete all folders in `/data/runtime/packages/` except the active and LKG model directories. |
+| **7** | Simplistic compatibility validation | Validate CPU architecture (ARM64 vs. x86_64), ONNX IR versions, input tensor shapes/types, and schema version mappings. |
+| **8** | Signature verification too late | Perform signature verification on the raw ZIP archive *before* unzipping it onto the disk, preventing path-traversal/malicious extraction. |
+| **9** | Hardcoded public key path | Expose `wp500.security.signature-verification.public-key-path` as a configurable Spring boot property. |
+| **10**| No version compatibility checking | Validate package schema, manifest version, and `io-map` format versions against the runtime's compiled version compatibility matrix. |
+| **11**| No rollback validation | Perform full integrity checks (SHA-256 verification and file presence check) on the LKG package on disk before attempting activation. |
+| **12**| Startup load in `@PostConstruct` | Move startup reload logic to an asynchronous event listener implementing `ApplicationListener<ApplicationReadyEvent>`. |
+| **13**| No deployment locking | Implement a `ReentrantLock` (`deploymentLock`) in `ActiveModelManager` to serialize installs, rollbacks, and startup reloads. |
+| **14**| Rollback endpoint lacks authorization | Log caller details and provide a configuration toggle to disable manual REST rollbacks in production environments. |
+| **15**| Verification plan lacks power-loss | Add specific manual test protocols that forcefully terminate the Java process (`kill -9`) during extraction and pointer updates. |
+| **16**| No post-write integrity check | Read back and parse JSON pointer files immediately after writing. If parsing fails, abort the promotion and throw an exception. |
+| **17**| LKG update timing ambiguous | Promote the current active model to LKG *only* after the new model is verified loaded and warm-up checks pass. |
+| **18**| Rollback API exposes implementation | Change endpoint to accept intent and metadata: `POST /api/v1/models/rollback` with body `{ "reason": "prediction_drift", "targetPackageId": "..." }`. |
+| **19**| Missing deployment history | Maintain an append-only JSON Lines file `/data/runtime/active-model/deployment-history.jsonl` recording audit logs of all actions. |
+| **20**| No health validation before LKG promotion | Execute a warm-up inference run with mock inputs immediately after JNI loading to verify runtime health before LKG swap. |
+
+---
+
+## Proposed Changes
+
+### Component: Core Application Layer
+
+#### [MODIFY] [ActiveModelManager.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/ActiveModelManager.java)
+- Implement `deploymentLock` (`ReentrantLock`) protecting all modifying states.
+- Save active/LKG pointers atomically using `.tmp` write, `fsync`, and `ATOMIC_MOVE`.
+- Verify pointer integrity immediately by reading and parsing the file right after writing.
+- Maintain `/data/runtime/active-model/deployment-history.jsonl` append-only audit trail.
+
+#### [MODIFY] [ModelDeploymentService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/ModelDeploymentService.java)
+- Update deployment sequence to:
+  1. Acquire `deploymentLock`.
+  2. Parse metadata & check compatibility versions.
+  3. Load model in memory.
+  4. Perform warm-up prediction check.
+  5. Promote current model to LKG (write `lkg-pointer.json`).
+  6. Write new active model pointer (`active-pointer.json`).
+  7. Apply folder retention policy (delete obsolete packages).
+  8. Release lock.
+- Update `rollbackCurrentDeployment` to validate the integrity of the LKG package on disk before reloading.
+
+#### [MODIFY] [StartupService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/StartupService.java)
+- Implement `ApplicationListener<ApplicationReadyEvent>` to trigger reloading in a separate worker thread.
+- Handle interrupted states by reading `deployment-state.json`.
+- Catch `Throwable` (crashes, memory, or linker errors) during reload, automatically falling back to the LKG pointer, or unloading if LKG fails.
+
+### Component: Validation & Security Infrastructure
+
+#### [NEW] [CompatibilityValidator.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/infrastructure/CompatibilityValidator.java)
+- Validate OS/CPU, ONNX IR version, input shape dimensions, manifest, and configuration schemas.
+
+#### [NEW] [SignatureVerifier.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/infrastructure/SignatureVerifier.java)
+- Verify ZIP file signatures prior to unzipping. Configure the public key path via `wp500.security.signature-verification.public-key-path`.
+
+#### [MODIFY] [PackageInstallationService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/PackageInstallationService.java)
+- Perform signature checks directly on the downloaded ZIP file.
+- Persist `deployment-state.json` at each stage (DOWNLOADING, EXTRACTING, VERIFYING).
+
+### Component: API REST Layer
+
+#### [MODIFY] [ModelController.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/api/controller/ModelController.java)
+- Inject `ModelDeploymentService` and expose `POST /api/v1/models/rollback` accepting a JSON payload with rollback intents and auditing metadata.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+* Create unit tests for atomic pointer writing and post-write verification.
+* Create unit tests verifying `Throwable` error catching during mock JNI loading.
+* Create unit tests for CPU architecture and manifest version checking.
+
+### Manual Verification (Power-Loss Simulations)
+1. **Interrupted Download / Extraction**:
+   - Trigger deployment, and run `kill -9` on the Java process during download/unzipping.
+   - Verify on boot that `deployment-state.json` is detected, temp files are cleaned up, and the previous active model remains active.
+2. **Atomic Write Corruption**:
+   - Force a power loss or crash during pointer update. Verify that the previous pointer is intact due to `ATOMIC_MOVE`.
+3. **Rollback API**:
+   - Trigger manual rollback using Postman and inspect `/data/runtime/active-model/deployment-history.jsonl` to verify the audit trail.

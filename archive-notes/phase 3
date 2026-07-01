@@ -1,0 +1,242 @@
+# Phase 3 — AI ConneX Integration Implementation Plan (Revised)
+
+This document details the updated implementation plan for integrating the WP500 Edge AI Runtime with the **AI ConneX** control plane. It incorporates the mock-server integration approach: instead of internally stubbing Java clients, we will build a lightweight, external **Mock AI ConneX Server** (`mock-control-plane`) to simulate the real control plane.
+
+This design enables the WP500 Edge Runtime to use the real HTTP client (`HttpAiConnexClient`) from day one. Switching to production later requires only a configuration properties update (changing the base URL).
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Dynamic Mock Server Integration Strategy:**
+> * We will build a separate, lightweight Spring Boot application `mock-control-plane` under `x:/TAS/onxx/mock-control-plane`.
+> * The WP500 Edge Runtime will implement `HttpAiConnexClient` using Spring `WebClient` / `RestClient` in Sprint 1.
+> * The mock server will load deployment entries dynamically from a local JSON directory: `deployments/` (e.g. `DEPLOY-001.json`).
+> * This isolates mock vs. production changes purely to configuration: `wp500.ai-connex.base-url` points to `http://localhost:8082` (Mock) now, and the production URL later.
+
+---
+
+## Architecture Flow
+
+```text
+WP500 Edge Runtime (Port 8081)             Mock AI ConneX Server (Port 8082)
+       │                                                   │
+       │─── 1. POST /api/v1/runtime/register ─────────────►│
+       │◄── Returns: {edgeRuntimeId: "EDGE-001"} ──────────│ (Saves local UUID)
+       │                                                   │
+       │─── 2. GET /api/v1/deployments/by-ref/DEPLOY-001 ─►│
+       │◄── Returns: {downloadUrl: "...", checksum: "..."}─│ (Reads deployments/DEPLOY-001.json)
+       │                                                   │
+       │─── 3. [Executes Download, Verify, Load, Swaps] ───│
+       │                                                   │
+       │─── 4. POST /api/v1/deployments/status (ACTIVE) ──►│
+       │◄── Returns: {accepted: true} ─────────────────────│
+       │                                                   │
+       │─── 5. Periodic Heartbeats & Audit Event Reports ─►│
+       │◄── Returns: {accepted: true} ─────────────────────│
+```
+
+---
+
+## Open Questions
+
+> [!IMPORTANT]
+> **1. Mock S3 Archive Storage:**
+> Where should the mock server host the downloadable model package ZIPs for edge resolution? 
+> * *Option A:* The mock server hosts them under static web resources (e.g. `http://localhost:8082/packages/motor-power-v1.zip`).
+> * *Option B:* The JSON registry contains links pointing to our actual Amazon S3 testing buckets.
+
+> [!WARNING]
+> **2. Authentication Stubbing:**
+> Should the Mock Server require basic API token headers (e.g., `X-Device-Token`) in Sprints 1–8 to establish correct authentication headers early, or should security be disabled/mocked as wide open?
+
+---
+
+## Proposed Changes
+
+### Component: Mock Control Plane Application (`mock-control-plane`)
+
+A standalone Spring Boot service simulating the AI ConneX backend.
+
+#### [NEW] [pom.xml](file:///x:/TAS/onxx/mock-control-plane/pom.xml)
+- Declares starter-web, lombok, and jackson dependencies on Java 17.
+
+#### [NEW] [MockControlPlaneApplication.java](file:///x:/TAS/onxx/mock-control-plane/src/main/java/com/iconnex/mock/MockControlPlaneApplication.java)
+- Bootstrap entrypoint for the mock control plane (configured to run on port `8082`).
+
+#### [NEW] [MockDeploymentController.java](file:///x:/TAS/onxx/mock-control-plane/src/main/java/com/iconnex/mock/controller/MockDeploymentController.java)
+- Exposes:
+  - `POST /api/v1/runtime/register`
+  - `GET /api/v1/deployments/by-reference/{deploymentRefId}`
+  - `POST /api/v1/deployments/status`
+  - `POST /api/v1/runtime/health`
+  - `POST /api/v1/audit/events`
+
+#### [NEW] [deployment-001.json](file:///x:/TAS/onxx/mock-control-plane/src/main/resources/deployments/DEPLOY-001.json)
+- JSON registry entry mapping reference `DEPLOY-001` to ZIP urls, version labels, and hashes.
+
+---
+
+### Component: WP500 Edge Runtime Integration (`wp500-edge-runtime`)
+
+#### [NEW] [AiConnexClient.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/port/AiConnexClient.java)
+- Standard port interface defining core integration methods.
+
+#### [NEW] [HttpAiConnexClient.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/infrastructure/HttpAiConnexClient.java)
+- Implements `AiConnexClient` using Spring `RestClient` targeting `wp500.ai-connex.base-url`.
+
+#### [NEW] [DeploymentService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/DeploymentService.java)
+- Handles `deploymentRefId` execution, status reports, and triggers installation logic.
+
+#### [NEW] [RuntimeRegistrationService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/RuntimeRegistrationService.java)
+- Invokes registration endpoint and saves `edgeRuntimeId` locally in `/data/runtime/device-id.json`.
+
+#### [NEW] [HealthReportingService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/HealthReportingService.java)
+- Periodic Spring task fetching JVM, OS, metrics, and posting telemetry heartbeats.
+
+#### [NEW] [AuditReportingService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/AuditReportingService.java)
+- Asynchronously forwards edge-history logs to the audit API.
+
+#### [MODIFY] [ModelController.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/api/controller/ModelController.java)
+- Exposes `POST /api/v1/deployments/install` for installation using `deploymentRefId`.
+
+#### [MODIFY] [StartupService.java](file:///x:/TAS/onxx/wp500-edge-runtime/src/main/java/com/iconnex/edge/application/StartupService.java)
+- Triggers `RuntimeRegistrationService` on `ApplicationReadyEvent`.
+
+---
+
+## Detailed Sprint Allocations
+
+* **Sprint 1 — Abstraction & HTTP Client:** Create the DTOs, `AiConnexClient` interface, and the fully-functional `HttpAiConnexClient` using Spring REST client templates.
+* **Sprint 2 — Mock AI ConneX Server:** Build the standalone `mock-control-plane` project. Create the endpoint controllers and the file-based JSON registry loader.
+* **Sprint 3 — Deployment Resolution Integration:** Integrate `DeploymentService` in the runtime. Resolve `deploymentRefId` to retrieve manifests, download package ZIPs from S3, and trigger the install pipeline.
+* **Sprint 4 — REST API Update:** Replace the `/models/install` API with the `/deployments/install` controller endpoint.
+* **Sprint 5 — Runtime Registration:** Set up startup hooks in `StartupService` to check for local `device-id.json`, call the registration API, and persist the node identity on first boot.
+* **Sprint 6 — Status Lifecycle Updates:** Dispatch status notifications (`STARTED`, `DOWNLOADING`, `ACTIVE`, `FAILED`) to AI ConneX.
+* **Sprint 7 — Heartbeat Engine:** Implement `HealthReportingService` running on a background scheduler.
+* **Sprint 8 — Audit Trailing:** Integrate local lifecycle audits with the remote audit event reporting API.
+* **Sprint 9 — Configuration Shift:** Point `wp500.ai-connex.base-url` from `http://localhost:8082` (Mock Server) to the real AI ConneX URL (Production).
+
+---
+
+## Verification Plan
+
+### Automated Tests
+* **Mock Server Validation:** Integration tests inside the mock server verifying JSON loading and registration endpoint bindings.
+* **Integration API Tests:** Run the Edge Runtime tests targeting the Mock Server to verify E2E HTTP communication (happy and unhappy path resolving invalid IDs).
+
+### Manual Verification
+1. **End-to-End Registration & Install Flow:**
+   - Boot both `mock-control-plane` and `wp500-edge-runtime`.
+   - Verify `wp500-edge-runtime` registers on boot, generating `device-id.json`.
+   - Call `/api/v1/deployments/install` with `DEPLOY-001`. Verify in the console logs that the runtime resolves the manifest, downloads, warm-ups, promotes, and pushes status updates back to the mock server successfully.
+
+---
+
+## Architectural & Production Recommendations (Phase 3 Design Assessment)
+
+Overall, this is a solid direction. The remaining issues are mostly architectural rather than implementation details.
+
+### 1. Designing the AI ConneX API Internally (Highest Risk)
+The mock server currently defines endpoints such as:
+- `POST /runtime/register`
+- `GET /deployments/by-reference/{id}`
+- `POST /runtime/health`
+
+If the real AI ConneX exposes different endpoints or payloads, significant refactoring will be required for both the mock and the WP500 runtime.
+> [!IMPORTANT]
+> **Recommendation:** Treat the API as a draft contract and isolate it carefully.
+
+### 2. Mock Server Acting as Control Plane & Artifact Repository
+Currently:
+```text
+Mock Server
+     │
+     ├── Deployment Registry
+     └── Hosts ZIP files
+```
+In production, these are usually different systems.
+Ideally:
+```text
+AI ConneX ───► Returns signed URL ───► S3 ───► Hosts ZIP
+```
+Otherwise, the "signed artifact URL" flow is not being exercised.
+
+### 3. Registration Persistence
+The plan specifies writing `device-id.json` but does not define:
+- What happens if it is deleted?
+- What happens if it is duplicated or copied between devices?
+- What happens if the registration expires?
+- What happens if AI ConneX returns a different `RuntimeId`?
+The identity lifecycle must be clearly defined.
+
+### 4. API Versioning
+Endpoints use `/api/v1/...` but the returned JSON payloads do not have a schema version, which makes future API evolution harder.
+
+### 5. Deployment Manifest Contract
+The plan mentions `downloadUrl` and `checksum` but does not define:
+- `packageVersion`, `modelVersion`, `configVersion`, `schemaVersion`
+- Runtime compatibility parameters
+- Signature metadata and expiration timestamps
+The manifest contract should be frozen early.
+
+### 6. Non-Blocking Startup Registration
+Running registration during `ApplicationReadyEvent` is better than `@PostConstruct`, but we must account for:
+- AI ConneX being unavailable
+- Network timeouts
+- DNS failure
+Registration should never prevent inference from starting.
+
+### 7. Health Reporting Retry & Backoff Strategy
+The current plan calls `POST health` via a simple Scheduler. It is missing:
+- Retry policies
+- Exponential backoff
+- Queueing / offline buffering
+Without these, transient outages will spam the logs.
+
+### 8. Audit Event Buffering
+Currently, audit events are POSTed directly. If AI ConneX is offline, events are lost. Production systems should persist audit events locally until they are successfully uploaded.
+
+### 9. DeploymentService Single Responsibility
+The plan places resolution, installation, and status updates inside a single service, risking it becoming a "god service."
+
+### 10. Concurrency in Mock Registry
+A mock registry using simple JSON files will not model concurrent state changes well (e.g. updating deployments, multiple devices, approvals). This is fine for a mock, but the limitation must be documented.
+
+### 11. Simulation of Failure Scenarios
+The mock currently appears to only return success. To exercise the runtime's resilience code, the mock should also simulate:
+- `404` deployment not found
+- Expired signed URL
+- Checksum mismatch
+- Runtime incompatibility
+- `500` internal error, timeouts, and slow responses
+
+### 12. Capability-Based Registration
+Registration should eventually advertise device capabilities (Architecture, OS, Runtime Version, ONNX Runtime Version, Supported Opset, Memory, Storage) so AI ConneX can make intelligent deployment decisions.
+
+### 13. Health Reporting Schema
+"JVM, OS, metrics" are mentioned but the payload is not defined. Without a stable schema, both sides will evolve independently.
+
+### 14. Idempotency Strategy
+Actions like registering a runtime or updating deployment status need an idempotency strategy to prevent duplicate registrations or out-of-order status updates in case of timeouts and retries.
+
+### 15. Correlation Identifiers
+Every deployment should carry tracing identifiers (e.g., `deploymentRefId`, `packageId`, `requestId`, `edgeRuntimeId`) through all requests to simplify E2E log tracing.
+
+---
+
+### Biggest Architectural Concern
+**The contract between the WP500 Edge Runtime and AI ConneX is still implicit.**
+
+Before writing much code, define a versioned API specification that includes:
+- Endpoints
+- Request/response schemas
+- Error responses
+- Authentication
+- Retry semantics
+- Idempotency
+- Manifest, Health, and Status schemas
+
+Once that contract is stable, both the mock server and the real AI ConneX implementation can conform to it, minimizing future rework.
+

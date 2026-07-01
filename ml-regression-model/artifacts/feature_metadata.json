@@ -1,0 +1,25 @@
+{
+  "target": "power_consumption_kw",
+  "features": [
+    "ambient_temperature_c",
+    "motor_temperature_c",
+    "motor_speed_rpm",
+    "motor_voltage_v",
+    "motor_current_a",
+    "motor_load_percent"
+  ],
+  "feature_order": [
+    "ambient_temperature_c",
+    "motor_temperature_c",
+    "motor_speed_rpm",
+    "motor_voltage_v",
+    "motor_current_a",
+    "motor_load_percent"
+  ],
+  "dtype": "float32",
+  "model_type": "RandomForestRegressor",
+  "n_estimators": 300,
+  "max_depth": 14,
+  "min_samples_leaf": 2,
+  "random_state": 42
+}

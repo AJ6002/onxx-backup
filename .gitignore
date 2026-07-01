@@ -1,0 +1,44 @@
+# Maven
+**/target/
+*.class
+
+# ONNX Packages and Large Model Files
+packages/**/*.zip
+packages/motor-power-v1/
+packages/anomaly-detection-v1/
+packages/package-*/
+**/packages/package-*/
+*.zip
+*.onnx
+*.pkl
+*.joblib
+
+# IDEs & Editors
+.idea/
+*.iml
+.vscode/
+.project
+.classpath
+.settings/
+*.log
+*.db
+*.gz
+wp500-edge-runtime/runtime/
+/data/
+
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Agent Context / Scratch
+.agent/
+.agents/
+**/session_facts.json
+**/active-pointer.json
+**/lkg-pointer.json
+**/deployment-state.json

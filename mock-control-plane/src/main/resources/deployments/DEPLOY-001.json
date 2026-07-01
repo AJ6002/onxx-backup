@@ -1,0 +1,26 @@
+{
+  "_comment": "Draft AI ConneX deployment manifest contract v1 \u00e2\u20ac\u201d Recommendation #5 (frozen manifest schema).",
+  "_design_decision": "Decision 2: Package ZIPs are resolved via a Deployment Registry. Returning artifact URL and static pre-computed checksum to match production Artifact Service logic.",
+  "deploymentRefId": "DEPLOY-001",
+  "schemaVersion": "v1",
+  "packageId": "motor-power-v1",
+  "packageVersion": "1.0.0",
+  "modelVersion": "1.0.0",
+  "configVersion": "1.0.0",
+  "artifact": {
+    "url": "http://192.168.1.177:8082/packages/motor-power-v1.zip",
+    "checksum": "8a29f4a13e66e08d48bd258a59e16fa872d3a94114b01c80c1395da985fc375b"
+  },
+  "expiresAt": "2027-01-01T00:00:00Z",
+  "runtimeCompatibility": {
+    "minOnnxOpset": 12,
+    "maxOnnxOpset": 21,
+    "arch": "aarch64",
+    "minJavaVersion": "17",
+    "minRuntimeVersion": "1.0.0"
+  },
+  "signature": {
+    "algorithm": "SHA256withRSA",
+    "value": ""
+  }
+}

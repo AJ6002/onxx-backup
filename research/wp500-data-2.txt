@@ -1,0 +1,396 @@
+What we originally assumed
+AI ConneX
+     ↓
+Deployment Package
+     ↓
+WP500 AI Runtime
+     ↓
+Direct Sensor Access ?
+     ↓
+ONNX Model
+     ↓
+Output
+
+There was a big unknown:
+
+How do we access sensors?
+How do we write outputs?
+What we discovered
+
+WP500 already has:
+
+Straton Runtime (t5run)
+       ↓
+WebSocket Server (t5ws)
+       ↓
+WP500 Application
+
+and
+
+Command Framework
+CommandWriteExecutor
+SiemensToStratonWriter
+
+So we should reuse WP500 infrastructure, not bypass it.
+
+Original Runtime Architecture
+Runtime
+ ├── Deployment Manager
+ ├── ONNX Engine
+ ├── Feature Extractor
+ ├── Prediction Service
+ └── Output Publisher
+Revised Runtime Architecture
+
+Add two dedicated adapters:
+
+Runtime
+ ├── Deployment Manager
+ ├── Straton Tag Adapter
+ ├── Feature Mapping Layer
+ ├── ONNX Engine
+ ├── Prediction Service
+ ├── WP500 Command Adapter
+ └── Output Publisher
+New Data Flow
+
+Instead of:
+
+Sensor
+   ↓
+Model
+
+we now design:
+
+Sensor
+   ↓
+Straton
+   ↓
+t5ws
+   ↓
+Tag Adapter
+   ↓
+Mapping Layer
+   ↓
+ONNX Runtime
+   ↓
+Prediction
+   ↓
+Command Adapter
+   ↓
+Straton
+Biggest Architectural Change
+
+Before investigation:
+
+Model consumes sensor values
+
+After investigation:
+
+Model consumes Straton tags
+
+The runtime becomes a consumer of the existing automation platform.
+
+New Component: Tag Adapter
+
+Purpose:
+
+Read AI338
+Read AI339
+Read AI340
+...
+
+and expose:
+
+{
+  "AI338": 45.2,
+  "AI339": 12.1,
+  "AI340": 100.5
+}
+
+This component did not exist in the original PoC.
+
+New Component: Mapping Layer
+
+Purpose:
+
+{
+  "temperature": "AI338",
+  "pressure": "AI339",
+  "flow": "AI340"
+}
+
+Convert:
+
+AI338=45.2
+AI339=12.1
+AI340=100.5
+
+into:
+
+temperature=45.2
+pressure=12.1
+flow=100.5
+
+Then build the ONNX input vector.
+
+This is the main architectural addition driven by our discoveries.
+
+New Component: Command Adapter
+
+Purpose:
+
+Prediction = 87.5
+
+Publish through existing WP500 mechanisms instead of inventing a new protocol.
+
+Likely integration points:
+
+CommandWriteExecutor
+CommandProcessorTask
+SiemensToStratonWriter
+What Does NOT Change
+
+These remain exactly as designed:
+
+Deployment Package
+manifest.json
+model.onnx
+runtime-config.yaml
+ui-schema.json
+Deployment Manager
+ONNX Runtime
+Rollback Logic
+Health Monitoring
+
+No redesign needed.
+
+Final Summary
+
+Architecturally, we are not replacing the design document. We are refining it with real WP500 knowledge:
+
+Old View:
+Runtime ↔ Unknown PLC Layer
+
+New View:
+Runtime
+   ↕
+Straton Tag Adapter
+   ↕
+Feature Mapping Layer
+   ↕
+ONNX Engine
+   ↕
+WP500 Command Adapter
+   ↕
+Straton Runtime
+
+The major new architectural artifact discovered during reverse engineering is the Feature Mapping Layer, and the major integration decision is to reuse WP500's existing Straton read/write infrastructure rather than creating a new PLC communication stack.
+
+WP500_Edge_AI_Runtime_Module_Implementation_Design(4).pdf
+PDF
+according to this design documetn + 
+dynamic UI routing depending upon the model type .n all that also we have to take care..
+what are the othre constraintds from this doc 
+
+Yes. The dynamic UI is one constraint, but after reading the design document carefully, there are several hard architectural constraints that we must respect. Some are more important than the UI itself.
+
+1. Straton I/O Mapping is Mandatory (Highest Risk)
+
+The document explicitly calls this "the most critical part of the WP500 UI."
+
+Meaning:
+
+Model Feature
+      ↓
+Straton Variable
+      ↓
+ONNX Input
+
+Every model input must have:
+
+Straton variable
+datatype
+scale/offset
+quality policy
+min/max validation
+
+Missing mappings must block activation.
+
+This is why our current mapping investigation became important.
+
+2. Dynamic UI Must Be Schema Driven
+
+Cannot do:
+
+if regression:
+   show page A
+
+if anomaly:
+   show page B
+
+Must do:
+
+ui-schema.json
+      ↓
+Runtime reads schema
+      ↓
+UI generated dynamically
+
+The document explicitly says:
+
+Do not hard-code pages for each model type.
+
+3. Package Validation Before Activation
+
+Runtime cannot directly load a model.
+
+Required sequence:
+
+Download
+   ↓
+Stage
+   ↓
+Validate
+   ↓
+Warmup
+   ↓
+Activate
+
+Validation includes:
+
+checksum
+signature
+schema version
+ONNX contract
+mapping completeness
+runtime compatibility
+
+4. Atomic Rollback Support
+
+Must maintain:
+
+Current Active
+Previous Version
+Last Known Good
+
+If activation fails:
+
+Rollback
+
+This is a documented requirement.
+
+5. No Direct AWS Dependency
+
+Current PoC:
+
+Python
+   ↓
+Upload to S3
+
+Production:
+
+WP500
+   ↓
+AI ConneX API
+   ↓
+Artifact Reference
+   ↓
+Download Package
+
+WP500 should not know bucket names or permanent AWS credentials.
+
+6. Safe Mode
+
+Very important industrial constraint.
+
+If:
+
+Bad Input Quality
+OR
+Straton Failure
+OR
+Model Failure
+
+Then:
+
+Stop writing outputs
+Expose fault state
+
+The document explicitly requires fail-safe behavior.
+
+7. Output Writes Disabled By Default
+
+Production runtime cannot blindly write PLC values.
+
+Default:
+
+allowClosedLoopWrites: false
+
+Only advisory outputs should be written unless explicitly enabled.
+
+8. Multiple Inference Modes
+
+Runtime must support:
+
+Manual
+Periodic
+Straton Trigger
+API Trigger
+
+Not just a periodic scheduler.
+
+9. Status / Handshake Variables
+
+Document expects variables like:
+
+AI_Model_Status
+AI_Model_OutputValid
+AI_Model_ErrorCode
+AI_Model_LastInferenceMs
+AI_Model_Timestamp
+
+between WP500 and Straton.
+
+We have not verified how these will be implemented yet.
+
+10. Audit Trail
+
+Must audit:
+
+Reference Change
+Sync
+Activation
+Rollback
+Mapping Edit
+Test Write
+Enable/Disable Runtime
+
+Not optional.
+
+Current Status vs Design
+Area	Status
+ONNX model built	✅
+Regression model validated	✅
+S3 upload	✅
+Package generation	✅
+ui-schema generation	✅
+Runtime design understood	✅
+Straton existence verified	✅
+WP500 command framework verified	✅
+Dynamic UI frontend	❌
+Real Straton adapter implementation	❌
+Mapping layer	❌
+Rollback implementation	❌
+Audit framework	❌
+Safe mode handling	❌
+AI ConneX integration APIs	❌
+Handshake variables	❌
+The single biggest blocker today
+
+Not ONNX. Not UI.
+
+How exactly does WP500 read Straton tags
+and write prediction outputs back to Straton?
+
+That is the gap our reverse-engineering effort is currently trying to close. Once that integration contract is known, most of the remaining architecture can be implemented cleanly.

@@ -1,0 +1,7 @@
+feature,importance
+motor_current_a,0.9782430950423731
+motor_temperature_c,0.0120093980447405
+motor_load_percent,0.003614338524096759
+motor_speed_rpm,0.003179549333607334
+motor_voltage_v,0.0017011532586579765
+ambient_temperature_c,0.0012524657965243785

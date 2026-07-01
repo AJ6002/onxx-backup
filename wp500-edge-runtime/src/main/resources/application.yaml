@@ -1,0 +1,40 @@
+wp500:
+  runtime:
+    workspace-root: /data/runtime
+  security:
+    signature-verification:
+      enabled: false
+      public-key-path: ""  # Set to /data/runtime/keys/public.pem when key is provisioned
+  aws:
+    s3:
+      bucket: iconnex-edge-packages-akshay
+      region: ap-south-1
+  ai-connex:
+    base-url: http://localhost:8082           # Switch to production AI ConneX URL for Sprint 9
+    timeout-seconds: 10
+    health:
+      interval-ms: 60000                      # Heartbeat every 60 seconds
+      max-consecutive-failures: 5             # Back off after 5 consecutive failures
+    audit:
+      interval-ms: 30000                      # Drain audit buffer every 30 seconds
+
+spring:
+  application:
+    name: wp500-edge-runtime
+  main:
+    banner-mode: "off"
+
+server:
+  port: 8080
+  error:
+    include-message: always
+
+logging:
+  file:
+    name: /data/runtime/logs/app.log
+  level:
+    root: INFO
+    com.iconnex.edge: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"

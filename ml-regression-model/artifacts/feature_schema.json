@@ -1,0 +1,21 @@
+{
+  "model_name": "motor_power_consumption_regressor",
+  "version": "1.0.0",
+  "target": "power_consumption_kw",
+  "features": [
+    "ambient_temperature_c",
+    "motor_temperature_c",
+    "motor_speed_rpm",
+    "motor_voltage_v",
+    "motor_current_a",
+    "motor_load_percent"
+  ],
+  "feature_units": {
+    "ambient_temperature_c": "C",
+    "motor_temperature_c": "C",
+    "motor_speed_rpm": "rpm",
+    "motor_voltage_v": "V",
+    "motor_current_a": "A",
+    "motor_load_percent": "%"
+  }
+}

@@ -1,0 +1,1040 @@
+WP500 Investigation Document : 
+Purpose: Capture all findings from the WP500 device investigation so far and identify what is known, what is inferred, and what remains unknown before implementing ONNX model deployment and edge inference.
+
+1. Environment Discovery
+Device Access
+Connected through:
+PuTTY (SSH)WinSCP (SFTP)
+Device IP:
+192.168.1.76
+User:
+superuser
+
+2. Java Runtime Analysis
+Default Java
+Command:
+java -version
+Output:
+openjdk version "1.8.0_272"
+Finding:
+WP500 currently runs on Java 8.
+
+Additional Java Installation
+Found:
+/data/jre21/jdk-21.0.10-lite
+Verification:
+/data/jre21/jdk-21.0.10-lite/bin/java -version
+Output:
+OpenJDK 21.0.10
+Also contains:
+javacjarjpsjstackjcmd
+Finding:
+The device contains:
+Runtime
+Version
+System Java
+8
+Additional JDK
+21
+
+3. Running Applications
+Command:
+ps -ef | grep java
+Found:
+java -jar /usr/bin/WP500_application.jar
+Tomcat also running separately.
+
+4. WP500 Application
+Location:
+/usr/bin/WP500_application.jar
+Size:
+56 MB
+Startup Script:
+cat /usr/bin/WP500_jar_command.sh
+Output:
+#!/bin/shjava -jar /usr/bin/WP500_application.jar
+Meaning:
+System starts WP500 using default Java command.
+Since default Java = Java 8
+WP500 currently executes on:
+Java 8
+
+5. JAR Metadata
+Manifest:
+unzip -p /usr/bin/WP500_application.jar META-INF/MANIFEST.MF
+Output:
+Build-Jdk: 11.0.20Main-Class: com.tas.wp500.App
+Finding:
+Property
+Value
+Main Class
+com.tas.wp500.App
+Build JDK
+Java 11
+Runtime
+Java 8
+Observation:
+Application was compiled using Java 11 but is currently running on Java 8.
+
+6. WP500 Internal Architecture
+Extracted package list from:
+jar tf WP500_application.jar
+Found modules:
+alarmSettingsbackup_restorecommandSettingsdnp3mqttSettingsopc_ua_clientopc_ua_serverprotocolsecurityservicestagwebSocketwireguardstore_and_forward
+
+Important Protocol Modules
+Found:
+protocol/startanprotocol/startanWebSocket
+and
+StratonStatusFetcher.class
+Finding:
+WP500 directly communicates with Straton runtime.
+
+7. Straton Runtime Discovery
+Located:
+/usr/bin/t5run/usr/bin/t5ws
+Services:
+t5run.servicet5ws.service
+Configuration:
+/etc/wp500cfg/t5cod
+Files:
+t5.codt5.hot_dsmbvarlist.dat
+Finding:
+This confirms Straton PLC runtime is installed and active.
+
+Runtime Status
+Command:
+cat /etc/wp500cfg/t5cod/t5_active_status
+Output:
+1
+Meaning:
+Straton Runtime Active
+
+8. PLC Variable Discovery
+File:
+/etc/wp500cfg/t5cod/_dsmbvarlist.dat
+Extracted Variables:
+TankLevelTemperatureCounterBinaryInputBinaryOutputAnalogOutputPACK32.IN0PACK32.IN1...
+Finding:
+These are actual PLC variables exposed by Straton.
+
+9. Database Discovery
+Found:
+/var/lib/wp500/wp_500DbFile.db
+Type:
+SQLite
+
+Configuration Tables
+Contains:
+config_settingmqttjsonbuilderdispensercommandalarmusersystem_timezonepassword_policy_details
+Finding:
+This database stores:
+device configuration 
+MQTT setup 
+alarms 
+commands 
+users 
+Not live tag values.
+
+10. DNP3 Database
+Found:
+/data/Dnp3_DbFile.db
+SQLite database.
+Contains:
+dnp3_store_forward_queuednp3StoreForwardSetting
+
+Stored Payload Structure
+Found records like:
+{ "snapshot_ts":1775533605329, "tagsArray":[   {      "symbol":"AI338",      "value":"4800.0"   } ]}
+
+11. Live Data Discovery
+Observed symbols:
+AI338AI339AI340...AI377
+Values:
+460048004385
+Finding:
+WP500 is actively collecting live tag data.
+
+12. Data Flow Hypothesis
+Current understanding:
+Straton PLC      ↓PLC Variables(TankLevel, Temperature...)      ↓WP500 Runtime      ↓Internal Mapping      ↓AI338, AI339...      ↓DNP3 Store Forward      ↓SQLite Queue      ↓MQTT / OPC / DNP3
+
+13. DNP3 Errors Observed
+Repeated logs:
+No stable monitors available for failover
+Class:
+com.tas.wp500.dnp3.orchestrator.Dnp3Orchestrator
+Meaning:
+DNP3 redundancy monitoring not configured correctly.
+Impact:
+Not related to ONNX deployment.
+Can be ignored for now.
+
+14. Configuration Files
+Located:
+/etc/wp500cfg/config.ini
+Contains:
+Network configuration 
+FTP 
+SSH 
+NTP 
+Redundancy 
+No ML-related configuration found.
+
+15. UI Application Discovery
+Found via WinSCP:
+wp500-ui-0.0.1-SNAPSHOT.jar
+Size:
+~81 MB
+Structure:
+BOOT-INF/classesBOOT-INF/lib
+Finding:
+This is a Spring Boot UI application.
+
+16. Current ONNX Integration Status
+Already completed:
+Regression Model        ↓.pkl validated        ↓.onnx validated        ↓Predictions match
+Model generation phase is complete.
+
+17. Most Important Open Questions
+Question 1
+How does:
+TankLevel
+become:
+AI338
+This mapping is currently unknown.
+
+Question 2
+Where is the tag mapping stored?
+Possibilities:
+SQLiteStraton projectConfiguration fileRuntime memory
+Not yet identified.
+
+Question 3
+How does WP500 fetch live tags?
+Possibilities:
+Straton APIShared memoryt5ws WebSocketJNINative library
+Not yet confirmed.
+
+Question 4
+Where should ONNX runtime be inserted?
+Potential locations:
+StratonWP500_application.jarStandalone Edge Runtime
+Not yet finalized.
+
+Question 5
+Does existing WP500 already have a model execution mechanism?
+Still unknown.
+Need to inspect:
+wp500-ui-0.0.1-SNAPSHOT.jar
+and potentially:
+WP500_application.jar
+for deployment/model-related screens.
+
+Recommended Next Investigation
+Priority order:
+1. Inspect UI JAR
+Inside:
+BOOT-INF/classes
+Look for:
+controllerservicetagstratonopcmqttdeploymentmodeledge
+
+2. Inspect t5 Configuration
+Files:
+/etc/wp500cfg/t5cod/t5.cod/etc/wp500cfg/t5cod/t5.hot
+Goal:
+Find AI338 ↔ TankLevel mapping.
+
+3. Inspect Logs
+Search:
+grep -Ri "AI338" /data/log
+Goal:
+Find where tag mappings are referenced.
+
+4. Determine Existing Extension Point
+Need to identify whether model execution belongs in:
+WP500 RuntimeorSeparate Edge Runtime Service
+This is the architectural decision that will determine the rest of the implementation.
+
+Current Confidence Level
+Area
+Confidence
+Java Environment
+100%
+WP500 Runtime Location
+100%
+Straton Presence
+100%
+SQLite Config DB
+100%
+DNP3 Queue DB
+100%
+Live Tags Exist
+100%
+AI338 Mapping
+20%
+ONNX Integration Point
+30%
+Existing Deployment Mechanism
+10%
+At this stage, the single highest-value discovery would be locating the AI338 ↔ PLC variable mapping, because that determines how your ONNX model will receive real process values from the controller.
+
+Yes. Now that we have reverse-engineered parts of the actual WP500 runtime, we can reinterpret the design document with much higher confidence.
+What the Design Document Assumed
+The document repeatedly says:
+StratonVariableAdapter
+Read input variables
+Map them to model features
+Run ONNX
+Write outputs back to Straton
+Initially this was abstract.
+We didn't know:
+What Straton was
+Where variables came from
+How variables were accessed
+Whether tags even existed
+Now we know.
+
+What We Discovered vs What The Design Expected
+Design Doc
+What We Found
+StratonVariableAdapter
+Already partially exists through t5ws + variableTagMap
+Read Straton Variables
+list2 + subscribe2 over WebSocket
+Straton Tags
+AI338, AI339, etc
+Variable Store
+Service.variableTagMap
+Runtime Loop
+StartanSubscribeWebExecutor
+Live Updates
+WebSocketMessageProcessor
+Status Variables
+Can be implemented as additional Straton tags
+Trigger-Based Execution
+Supported by document, not yet found in runtime
+
+The Most Important Realization
+When we first read the design document, the architecture looked like:
+Straton
+   ↓
+Straton Adapter
+   ↓
+ONNX Runtime
+   ↓
+Output Tags
+After reverse engineering, the real architecture appears to be:
+Straton PLC Program
+        ↓
+t5run
+        ↓
+t5ws
+        ↓
+StartanSubscribeWebExecutor
+        ↓
+WebSocketMessageProcessor
+        ↓
+variableTagMap
+        ↓
+Future ONNX Runtime
+        ↓
+Output Tags
+Meaning:
+The document's "StratonVariableAdapter" may not need to talk to Straton directly at all.
+It can simply read from:
+Service.variableTagMap
+which already contains the live values.
+
+Why Tags Exist
+Industrial systems never work with:
+x1
+x2
+x3
+They work with named process variables.
+Example:
+TankLevel
+PumpPressure
+MotorCurrent
+ValveState
+or
+AI338
+AI339
+AI340
+inside Straton.
+A tag is simply:
+Process Variable
+with metadata:
+Name
+Value
+Quality
+Timestamp
+Access Rights
+This is exactly what we saw in:
+Tag tag = new Tag(
+    name,
+    value,
+    access,
+    error,
+    extError
+);
+So the entire WP500 ecosystem revolves around tags.
+
+Why Startan Exists
+One thing became clear from the code.
+The developers use:
+Startan
+Starton
+Straton
+almost interchangeably.
+Examples:
+StartanExecutor
+StartanWebExecutor
+StartanSubscribeWebExecutor
+But all of them are actually:
+Straton Runtime Connectors
+Their only purpose is:
+Connect to PLC runtime
+Read variables
+Store variables
+Keep connection alive
+Reconnect if disconnected
+
+Why subscribe2 Exists
+The design document wants:
+Real-time inference
+every second.
+If WP500 constantly did:
+Read AI338
+Read AI339
+Read AI340
+thousands of times per minute:
+PLC load increases
+Network load increases
+Latency increases
+Instead:
+{
+  "cmd":"subscribe2"
+}
+tells t5ws:
+Whenever value changes,
+push it to me.
+That is much more efficient.
+
+Where ONNX Fits
+The design document says:
+ModelInputs
+        ↓
+ONNX
+        ↓
+ModelOutputs
+Now we know exactly where those inputs come from.
+Example:
+{
+  "feature1": "AI338",
+  "feature2": "AI339",
+  "feature3": "AI340"
+}
+Runtime flow:
+AI338
+AI339
+AI340
+        ↓
+variableTagMap
+        ↓
+Feature Vector
+        ↓
+ONNX Runtime
+        ↓
+Prediction
+This aligns perfectly with Section 9 of the design document (Straton Variable I/O Mapping).
+
+What The Handshake Variables Mean
+The design doc proposes:
+AI_Model_Enabled
+AI_Model_Trigger
+AI_Model_Status
+AI_Model_OutputValid
+AI_Model_ErrorCode
+Initially these looked arbitrary.
+Now they make sense.
+Example:
+AI_Pump_Model_Enabled
+can be a Straton tag.
+Straton PLC logic can write:
+FALSE
+and the AI runtime stops inference.
+Similarly:
+AI_Pump_Model_Trigger
+can trigger inference immediately.
+Example:
+PLC detects condition
+      ↓
+Sets Trigger = TRUE
+      ↓
+WP500 runs model
+      ↓
+Writes output
+      ↓
+Resets trigger
+Exactly what Section 9.1 describes.
+
+The Design Document's Biggest Hidden Assumption
+The document repeatedly mentions:
+StratonVariableAdapter
+but never explains how it will access Straton.
+That was the missing piece.
+After reverse engineering:
+t5run
+   ↓
+t5ws
+   ↓
+subscribe2
+   ↓
+variableTagMap
+we now have a very strong candidate implementation.
+Pseudo-code:
+public class StratonVariableAdapter {
+
+    public double read(String tag) {
+        return Double.parseDouble(
+            Service.variableTagMap
+                   .get(tag)
+                   .getValue()
+        );
+    }
+}
+So the adapter may simply become a wrapper around the already existing WP500 tag infrastructure.
+
+Final Architecture (Current Understanding)
+                    AI ConneX
+                         │
+                         ▼
+               deploymentRefId
+                         │
+                         ▼
+             Download ONNX Package
+                         │
+                         ▼
+                WP500 Edge Runtime
+                         │
+        ┌────────────────┴───────────────┐
+        │                                │
+        ▼                                ▼
+
+     t5ws                         ONNX Runtime
+        │                                ▲
+        ▼                                │
+
+StartanSubscribeWebExecutor             │
+        │                                │
+        ▼                                │
+
+WebSocketMessageProcessor               │
+        │                                │
+        ▼                                │
+
+Service.variableTagMap ─────────────────┘
+        │
+        ▼
+
+   AI338
+   AI339
+   AI340
+   ...
+
+        │
+        ▼
+
+ Model Prediction
+
+        │
+        ▼
+
+ AI_Model_Status
+ AI_Model_Output
+ AI_Model_Valid
+
+        │
+        ▼
+
+ Straton / HMI / SCADA
+What we know with high confidence now
+t5run is the PLC runtime.
+t5ws is the WebSocket gateway into the PLC runtime.
+StartanSubscribeWebExecutor is the existing real-time tag ingestion mechanism.
+variableTagMap is the live in-memory tag repository.
+The design document's StratonVariableAdapter can likely be implemented on top of variableTagMap.
+The ONNX runtime can be inserted without changing the existing tag collection architecture.
+The design document is much closer to the actual WP500 implementation than it initially appeared; the missing link was understanding how Straton tags reach WP500.
+
+Strictly limiting this to data discovered on the actual WP500 with evidence, and not assumptions from the design document.
+
+1. Straton Runtime Exists and Is Active
+Proof
+Found binaries:
+/usr/bin/t5run
+/usr/bin/t5ws
+Found services:
+/lib/systemd/system/t5run.service
+/lib/systemd/system/t5ws.service
+Runtime status:
+cat /etc/wp500cfg/t5cod/t5_active_status
+
+Output:
+1
+Conclusion
+100% proven
+Straton PLC Runtime
+    =
+t5run
+
+Straton WebSocket Gateway
+    =
+t5ws
+Not a hypothesis anymore.
+
+2. WP500 Contains Native Straton Integration
+Proof
+Decompiled classes:
+StartanSubscribeWebExecutor
+ChunkWebSocketClient
+StratonStatusFetcher
+Found packages:
+protocol/startan
+protocol/startanWebSocket
+Inside code:
+@ClientEndpoint(subprotocols={"straton-protocol"})
+and
+{
+  "cmd":"subscribe2"
+}
+Conclusion
+100% proven
+WP500 talks directly to Straton over WebSocket.
+Not MQTT.Not OPC.Not DNP3.
+At least for tag subscription.
+
+3. WP500 Maintains Persistent WebSocket Subscriptions
+Proof
+Inside:
+ChunkWebSocketClient
+Found:
+container.connectToServer(...)
+and
+sendCommand()
+sending:
+{
+  "cmd":"subscribe2"
+}
+and reconnect logic:
+MAX_RECONNECT_ATTEMPTS = 5
+scheduleReconnection()
+Conclusion
+100% proven
+WP500 subscribes continuously to live tag updates.
+It is not polling.
+
+4. Live Tag Data Exists Inside WP500
+Proof
+From:
+strings /data/Dnp3_DbFile.db | grep -i tag
+Observed payloads:
+{
+ "snapshot_ts":1775533605329,
+ "tagsArray":[
+   {
+      "symbol":"AI338",
+      "value":"4800.0"
+   }
+ ]
+}
+Also observed:
+AI338
+AI339
+AI340
+...
+AI377
+Values:
+4385
+4600
+4800
+Conclusion
+100% proven
+WP500 is receiving and storing live telemetry.
+
+5. DNP3 Store-and-Forward Queue Exists
+Proof
+Database:
+/data/Dnp3_DbFile.db
+Schema:
+CREATE TABLE dnp3_store_forward_queue
+Columns:
+snapshot_data
+timestamp
+status
+retry_count
+Observed:
+PENDING
+PENDING
+PENDING
+many times.
+Conclusion
+100% proven
+WP500 buffers telemetry snapshots before forwarding.
+
+6. PLC Variables Exist In Straton
+Proof
+File:
+/etc/wp500cfg/t5cod/_dsmbvarlist.dat
+Contains:
+TankLevel
+Temperature
+Counter
+BinaryInput
+BinaryOutput
+AnalogOutput
+and many internal variables.
+Conclusion
+100% proven
+Straton project contains named PLC variables.
+
+7. AI338-AI377 Are NOT Present In PLC Variable List
+Proof
+Command:
+strings _dsmbvarlist.dat | grep -i AI
+Result:
+No output
+Conclusion
+100% proven
+AI338-AI377 are not directly declared in _dsmbvarlist.dat.
+Therefore some translation/mapping layer exists.
+
+8. Mapping Layer Exists Somewhere
+Proof
+Two facts simultaneously true:
+Fact A:
+TankLevel
+Temperature
+Counter
+exist.
+Fact B:
+AI338
+AI339
+AI340
+exist.
+But:
+grep AI _dsmbvarlist.dat
+returns nothing.
+Conclusion
+Not proven where.
+Only proven that:
+TankLevel
+   ↓ ?
+AI338
+mapping exists somewhere.
+Location still unknown.
+
+9. WP500 Has An Internal Tag Processing Layer
+Proof
+Found packages:
+tag
+webSocket
+services
+Found code creating tag objects:
+Tag(
+ name,
+ value,
+ access,
+ error,
+ extError
+)
+Conclusion
+Strong evidence
+WP500 internally represents telemetry as Tag objects.
+
+10. Live Data Reaches DNP3 Pipeline
+Proof
+Observed:
+{
+ "symbol":"AI338",
+ "value":"4800.0"
+}
+inside:
+/data/Dnp3_DbFile.db
+Conclusion
+100% proven
+AI338 values are reaching DNP3 store-and-forward.
+
+11. WP500 Application Is The Main Runtime
+Proof
+Process:
+ps -ef | grep java
+Found:
+java -jar WP500_application.jar
+Manifest:
+Main-Class:
+com.tas.wp500.App
+Conclusion
+100% proven
+WP500_application.jar is the main runtime.
+
+12. What We STILL DO NOT KNOW
+These are the biggest unknowns.
+
+Unknown #1
+Where is:
+TankLevel
+      ↓
+AI338
+defined?
+Not found yet.
+
+Unknown #2
+What exact message arrives from t5ws?
+We found:
+{
+ "cmd":"subscribe2"
+}
+But we have not captured the response payload.
+Need:
+{
+ "name":"AI338",
+ "value":"4800"
+}
+or equivalent.
+Not verified.
+
+Unknown #3
+Where is variableTagMap populated?
+We found references.
+We have not yet traced:
+WebSocketMessageProcessor
+all the way to:
+Service.variableTagMap.put(...)
+Need decompilation.
+
+Unknown #4
+Can ONNX read directly from variableTagMap?
+Likely.
+Not proven.
+
+Highest-Value Verification Remaining
+If I had only one thing to investigate next, it would be:
+AI338 origin
+Specifically:
+grep -R "AI338" /data/log
+grep -R "AI338" /etc/wp500cfg
+grep -R "AI338" extracted_wp500_source
+Because once you find:
+TankLevel -> AI338
+you will know exactly how real PLC values become runtime tags.
+That is the largest missing piece that is not yet proven by evidence.
+
+Appendix – WP500 Runtime Reverse Engineering Findings (Phase 2)
+Objective
+Validate whether WP500 already contains infrastructure for:
+Reading Straton tags
+Writing values back to Straton
+Processing commands
+Supporting AI Runtime integration without major platform changes
+
+Evidence Collected
+Running Processes
+Verified on WP500 device:
+ps -ef | grep -Ei "t5run|t5ws|java"
+Result:
+/usr/bin/t5run
+/usr/bin/t5ws
+java -jar /usr/bin/WP500_application.jar
+Service Status
+Verified:
+systemctl status t5run t5ws
+Result:
+t5run.service -> active
+t5ws.service  -> active
+This confirms the Straton runtime services are running continuously on the device.
+
+WebSocket-Based Straton Integration
+Earlier decompilation identified:
+ChunkWebSocketClient
+StartanSubscribeWebExecutor
+FcgiCommand
+Observed flow:
+FcgiCommand
+      |
+      ▼
+Retrieve Tag List
+      |
+      ▼
+Build subscribe2 Command
+      |
+      ▼
+WebSocket Connection (t5ws)
+      |
+      ▼
+Receive Live Tag Updates
+      |
+      ▼
+WebSocketMessageProcessor
+      |
+      ▼
+WP500 Internal Tag Store
+This proves WP500 already consumes live Straton values through WebSockets.
+
+Additional Runtime Classes Discovered
+Command executed:
+strings /usr/bin/WP500_application.jar | grep -Ei "CommandProcessorTask|CommandWriteExecutor|FcgiCommand|Straton"
+Results:
+com/tas/wp500/protocol/command/CommandWriteExecutor.class
+
+com/tas/wp500/protocol/siemensDriver/SiemensToStratonWriter.class
+
+com/tas/wp500/protocol/startan/StratonStatusFetcher.class
+
+com/tas/wp500/protocol/startanWebSocket/CommandProcessorTask.class
+
+com/tas/wp500/webSocket/FcgiCommand.class
+
+Confirmed Findings
+1. Straton Read Path Exists
+Evidence:
+FcgiCommand
+ChunkWebSocketClient
+StartanSubscribeWebExecutor
+Conclusion:
+WP500 already reads live PLC/Straton variables.
+Status:
+✅ Confirmed
+
+2. Command Processing Framework Exists
+Evidence:
+CommandProcessorTask
+CommandWriteExecutor
+Conclusion:
+WP500 contains a dedicated command execution subsystem.
+Likely architecture:
+Command Created
+       |
+       ▼
+Command Processor
+       |
+       ▼
+Command Executor
+       |
+       ▼
+Target Protocol
+Status:
+✅ Confirmed
+
+3. Straton Write Capability Likely Exists
+Evidence:
+SiemensToStratonWriter
+CommandWriteExecutor
+Conclusion:
+WP500 already contains logic intended to write values toward Straton.
+This strongly suggests AI outputs can eventually be routed through an existing write mechanism instead of creating a new protocol layer.
+Status:
+🟡 Strong Evidence
+Further validation required.
+
+4. Runtime Health Monitoring Exists
+Evidence:
+StratonStatusFetcher
+Conclusion:
+WP500 appears to monitor the state of the Straton runtime.
+Potential future use:
+AI Runtime
+     |
+     ▼
+Check Straton Health
+     |
+     ▼
+Allow/Block Writes
+Status:
+🟡 Strong Evidence
+Further validation required.
+
+Impact on AI Runtime Design
+Original assumption:
+AI Runtime
+     |
+     ▼
+Need to discover how to connect to Straton
+Current understanding:
+AI Runtime
+     |
+     ▼
+WP500 Existing Infrastructure
+     |
+     ├─ Tag Read
+     ├─ Command Processing
+     ├─ Write Framework
+     └─ Runtime Monitoring
+Therefore AI Runtime integration is becoming an integration problem rather than a protocol-development problem.
+
+Remaining Unknowns
+Unknown #1
+Exact write API used by:
+CommandWriteExecutor
+Need:
+Method names
+Input format
+Command schema
+
+Unknown #2
+Exact functionality of:
+SiemensToStratonWriter
+Need:
+Direction of data flow
+Write protocol
+Reusability for AI Runtime
+
+Unknown #3
+Exact functionality of:
+CommandProcessorTask
+Need:
+Queue-based?
+Database-based?
+Event-driven?
+
+Updated Assessment
+Current confidence level:
+Confirmed
+Straton runtime present
+t5run running
+t5ws running
+WebSocket subscriptions operational
+Live tag ingestion operational
+Command subsystem exists
+Strong Evidence
+Straton write capability
+Runtime status monitoring
+Internal command execution pipeline
+Not Yet Proven
+Exact write-back API
+AI-to-Straton output routing path
+Existing command payload contract
+
+Revised Risk Assessment
+Area
+Risk
+ONNX Runtime
+Low
+Deployment Package
+Low
+Manifest Processing
+Low
+Runtime Config
+Low
+Tag Read Path
+Low
+Dynamic Mapping Layer
+Medium
+Straton Write Path
+Medium
+AI Output Publishing
+Medium
+Production Deployment
+Low-Medium
+Current evidence indicates no architectural blocker preventing implementation of the AI Runtime module.
