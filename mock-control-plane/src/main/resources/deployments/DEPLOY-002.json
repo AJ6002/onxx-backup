@@ -1,0 +1,25 @@
+{
+  "_comment": "Draft AI ConneX deployment manifest contract v1 — bearing-anomaly-v1 setup",
+  "deploymentRefId": "DEPLOY-002",
+  "schemaVersion": "v1",
+  "packageId": "bearing-anomaly-v1",
+  "packageVersion": "1.0.0",
+  "modelVersion": "1.0.0",
+  "configVersion": "1.0.0",
+  "artifact": {
+    "url": "https://iconnex-edge-packages-akshay.s3.amazonaws.com/bearing-anomaly-v1/bearing-anomaly-v1.zip",
+    "checksum": "1db8c1059f13e7352528ab9ab457cc7a6723223021f1fe9b78783ad6f7344933"
+  },
+  "expiresAt": "2027-01-01T00:00:00Z",
+  "runtimeCompatibility": {
+    "minOnnxOpset": 12,
+    "maxOnnxOpset": 21,
+    "arch": "aarch64",
+    "minJavaVersion": "17",
+    "minRuntimeVersion": "1.0.0"
+  },
+  "signature": {
+    "algorithm": "SHA256withRSA",
+    "value": ""
+  }
+}

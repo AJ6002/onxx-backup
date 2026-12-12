@@ -6,6 +6,7 @@ import com.iconnex.edge.application.port.dto.DeploymentStatusRequest;
 import com.iconnex.edge.application.port.dto.HealthReportRequest;
 import com.iconnex.edge.application.port.dto.RegistrationRequest;
 import com.iconnex.edge.application.port.dto.RegistrationResponse;
+import com.iconnex.edge.application.port.dto.InferenceResultRequest;
 
 /**
  * Port interface defining all integration points between the WP500 Edge Runtime
@@ -77,4 +78,21 @@ public interface AiConnexClient {
      * @throws AiConnexClientException on any HTTP or network failure
      */
     void sendAuditEvents(AuditEventBatchRequest batch);
+
+    /**
+     * Queries AI ConneX for any pending deployments assigned to this edge runtime.
+     *
+     * @param edgeRuntimeId the registered runtime ID
+     * @return a list of pending deployment reference IDs
+     * @throws AiConnexClientException on HTTP or network failure
+     */
+    java.util.List<String> getPendingDeployments(String edgeRuntimeId);
+
+    /**
+     * Uploads a single inference result to AI ConneX (best effort).
+     *
+     * @param request the inference result details (inputs, outputs, latency)
+     * @throws AiConnexClientException on HTTP or network failure
+     */
+    void sendInferenceResult(InferenceResultRequest request);
 }

@@ -13,8 +13,7 @@ import java.util.Map;
 @NoArgsConstructor
 @AllArgsConstructor
 public class PredictionRequest {
-    @NotBlank(message = "Model ID cannot be blank")
-    private String modelId;
+    private String deviceId;
 
     private String timestamp;
 

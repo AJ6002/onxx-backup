@@ -3,12 +3,20 @@ package com.iconnex.mock.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -46,6 +54,97 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MockDeploymentController {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private final ConcurrentHashMap<String, Map<String, Object>> dynamicDeployments = new ConcurrentHashMap<>();
+    private int deploymentCounter = 1;
+
+    @Value("${aws.s3.bucket:iconnex-edge-packages-akshay}")
+    private String s3Bucket;
+
+    @Value("${aws.s3.region:ap-south-1}")
+    private String s3Region;
+
+    private S3Presigner s3Presigner;
+
+    @PostConstruct
+    public void initPresigner() {
+        try {
+            this.s3Presigner = S3Presigner.builder()
+                    .region(Region.of(s3Region))
+                    .build();
+            log.info("[MOCK] Initialized AWS S3 Presigner for region: {} and bucket: {}", s3Region, s3Bucket);
+        } catch (Exception e) {
+            log.warn("[MOCK] Could not initialize AWS S3 Presigner (will fallback to local hosting if credentials missing): {}", e.getMessage());
+        }
+    }
+
+    public String generatePresignedUrl(String key) {
+        if (s3Presigner == null) {
+            log.warn("[MOCK] S3Presigner not initialized. Falling back to local URL for key: {}", key);
+            String filename = key.substring(key.lastIndexOf('/') + 1);
+            return "http://localhost:8082/packages/" + filename;
+        }
+        try {
+            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
+                    .bucket(s3Bucket)
+                    .key(key)
+                    .build();
+
+            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                    .signatureDuration(Duration.ofMinutes(15))
+                    .getObjectRequest(getObjectRequest)
+                    .build();
+
+            PresignedGetObjectRequest presignedRequest = s3Presigner.presignGetObject(presignRequest);
+            String url = presignedRequest.url().toString();
+            log.info("[MOCK] Generated pre-signed S3 URL: {}", url);
+            return url;
+        } catch (Exception e) {
+            log.error("[MOCK] Failed to generate pre-signed URL for key: {}, falling back to local URL", key, e);
+            String filename = key.substring(key.lastIndexOf('/') + 1);
+            return "http://localhost:8082/packages/" + filename;
+        }
+    }
+
+    @GetMapping("/models")
+    public ResponseEntity<org.springframework.core.io.Resource> getAvailableModels() {
+        return ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(new org.springframework.core.io.ClassPathResource("package-catalog.json"));
+    }
+
+    @PostMapping("/deployments")
+    public synchronized ResponseEntity<Map<String, Object>> createDeployment(@RequestBody Map<String, String> payload) {
+        String modelId = payload.get("modelId");
+        String refId = String.format("DEPLOY-%03d", deploymentCounter++);
+
+        Map<String, Object> manifest = new HashMap<>();
+        manifest.put("deploymentRefId", refId);
+        manifest.put("modelId", modelId);
+        manifest.put("packageId", modelId);
+        manifest.put("version", "1.0.0");
+        manifest.put("packageVersion", "1.0.0");
+        manifest.put("modelVersion", "1.0.0");
+
+        String checksum = "motor-power-v1".equals(modelId)
+                ? "5f455baeca787ba24080d8b5e5da16e753c7ce4c99142a55d61761322cd014ea"
+                : "ebea22e1ac519cea6ddf32636fcdcbc182d97b63ccf270cc0e395b17c66edb1d";
+        String s3Key = "motor-power-v1".equals(modelId) ? "motor-power-v1/motor-power-v1.zip" : "anomaly-detection-v1/anomaly-detection-v1.0.0.zip";
+
+        String presignedUrl = generatePresignedUrl(s3Key);
+
+        manifest.put("packageUrl", presignedUrl);
+        manifest.put("checksum", checksum);
+
+        Map<String, Object> artifact = new HashMap<>();
+        artifact.put("url", presignedUrl);
+        artifact.put("checksum", checksum);
+        manifest.put("artifact", artifact);
+
+        dynamicDeployments.put(refId, manifest);
+        log.info("[MOCK] Created dynamic deployment: {} -> {}", refId, modelId);
+        return ResponseEntity.ok(Map.of("deploymentRefId", refId));
+    }
 
     /**
      * In-memory device registry: edgeRuntimeId → registration payload.
@@ -139,7 +238,7 @@ public class MockDeploymentController {
      * }
      * }</pre>
      */
-    @GetMapping("/deployments/by-reference/{deploymentRefId}")
+    @GetMapping({"/deployments/{deploymentRefId}", "/deployments/by-reference/{deploymentRefId}"})
     public ResponseEntity<Map<String, Object>> getDeploymentByReference(
             @PathVariable String deploymentRefId,
             @RequestParam(value = "simulate", required = false) String simulate,
@@ -160,6 +259,30 @@ public class MockDeploymentController {
 
         // Production-aligned resolution sequence logs (Issue 6)
         log.info("[MOCK][manifest] Resolving deployment reference: {}", deploymentRefId);
+
+        // Check dynamic deployments registry first
+        if (dynamicDeployments.containsKey(deploymentRefId)) {
+            log.info("[MOCK][manifest]   Found in dynamic deployments registry.");
+            Map<String, Object> manifest = new HashMap<>(dynamicDeployments.get(deploymentRefId));
+
+            String modelId = (String) manifest.get("modelId");
+            String s3Key = "motor-power-v1".equals(modelId) ? "motor-power-v1/motor-power-v1.zip" : "anomaly-detection-v1/anomaly-detection-v1.0.0.zip";
+            String presignedUrl = generatePresignedUrl(s3Key);
+
+            manifest.put("packageUrl", presignedUrl);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> artifact = (Map<String, Object>) manifest.get("artifact");
+            if (artifact != null) {
+                artifact.put("url", presignedUrl);
+            }
+
+            manifest.put("requestId",       requestId != null ? requestId : UUID.randomUUID().toString());
+            manifest.put("edgeRuntimeId",   edgeRuntimeId != null ? edgeRuntimeId : "unknown");
+            manifest.put("schemaVersion",   "v1");
+
+            return ResponseEntity.ok(manifest);
+        }
+
         log.info("[MOCK][manifest]   1. Lookup deploymentRefId='{}' in Deployment Registry...", deploymentRefId);
 
         // Load from classpath resources/deployments/{deploymentRefId}.json
@@ -174,39 +297,24 @@ public class MockDeploymentController {
             @SuppressWarnings("unchecked")
             Map<String, Object> manifest = objectMapper.convertValue(node, Map.class);
 
+            String modelId = (String) manifest.get("modelId");
+            if (modelId == null) {
+                modelId = (String) manifest.get("packageId");
+            }
+            String s3Key = "motor-power-v1".equals(modelId) ? "motor-power-v1/motor-power-v1.zip" : "anomaly-detection-v1/anomaly-detection-v1.0.0.zip";
+            String presignedUrl = generatePresignedUrl(s3Key);
+
+            manifest.put("packageUrl", presignedUrl);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> artifact = (Map<String, Object>) manifest.get("artifact");
+            if (artifact != null) {
+                artifact.put("url", presignedUrl);
+            }
+
             // Inject correlation IDs (Recommendation #15)
             manifest.put("requestId",       requestId != null ? requestId : UUID.randomUUID().toString());
             manifest.put("edgeRuntimeId",   edgeRuntimeId != null ? edgeRuntimeId : "unknown");
             manifest.put("schemaVersion",   "v1");
-
-            // Dynamic base URL rewriting (Issue 1) and simulated signed URL parameters (Issue 4)
-            String hostHeader = request.getHeader("Host");
-            String base;
-            if (hostHeader != null) {
-                base = request.getScheme() + "://" + hostHeader;
-            } else {
-                base = request.getScheme() + "://" + request.getServerName() + ":" + request.getServerPort();
-            }
-
-            @SuppressWarnings("unchecked")
-            Map<String, Object> artifact = (Map<String, Object>) manifest.get("artifact");
-            if (artifact != null && artifact.get("url") instanceof String url) {
-                boolean isLocal = false;
-                if (url.startsWith("http://localhost:8082")) {
-                    url = url.replace("http://localhost:8082", base);
-                    isLocal = true;
-                } else if (url.startsWith(base)) {
-                    isLocal = true;
-                }
-
-                // Only append simulated signature / token query parameters if it is a local package
-                if (isLocal) {
-                    String separator = url.contains("?") ? "&" : "?";
-                    url = url + separator + "token=simulated-signed-token-abc123xyz&expires=" + manifest.getOrDefault("expiresAt", "2027-01-01T00:00:00Z");
-                }
-                artifact.put("url", url);
-                log.info("[MOCK][manifest]   3. Artifact Service: Generated URL: {}", url);
-            }
 
             log.debug("[MOCK][manifest] Returning manifest for {}: {}", deploymentRefId, manifest);
             return ResponseEntity.ok(manifest);
@@ -216,6 +324,30 @@ public class MockDeploymentController {
             return ResponseEntity.internalServerError()
                     .body(Map.of("error", "Failed to read deployment registry", "deploymentRefId", deploymentRefId));
         }
+    }
+
+    /**
+     * Returns a list of pending deployments for the calling runtime.
+     * A deployment is pending if it exists in dynamicDeployments but has no status in deploymentStatusLog.
+     */
+    @GetMapping("/deployments/pending")
+    public ResponseEntity<java.util.List<Map<String, Object>>> getPendingDeployments(
+            @RequestHeader(value = "X-Edge-Runtime-Id", required = false) String edgeRuntimeId) {
+        
+        log.info("[MOCK] Querying pending deployments for edgeRuntimeId={}", edgeRuntimeId);
+        
+        java.util.List<Map<String, Object>> pendingList = new java.util.ArrayList<>();
+        for (Map.Entry<String, Map<String, Object>> entry : dynamicDeployments.entrySet()) {
+            String refId = entry.getKey();
+            if (!deploymentStatusLog.containsKey(refId)) {
+                Map<String, Object> pendingItem = new HashMap<>();
+                pendingItem.put("deploymentRefId", refId);
+                pendingList.add(pendingItem);
+            }
+        }
+        
+        log.debug("[MOCK] Returning pending deployments: {}", pendingList);
+        return ResponseEntity.ok(pendingList);
     }
 
     // ── POST /api/v1/deployments/status ──────────────────────────────────────
@@ -237,7 +369,7 @@ public class MockDeploymentController {
      * }
      * }</pre>
      */
-    @PostMapping("/deployments/status")
+    @PostMapping({"/runtime/deployment-status", "/deployments/status"})
     public ResponseEntity<Map<String, Object>> receiveDeploymentStatus(
             @RequestBody Map<String, Object> statusEvent,
             @RequestParam(value = "simulate", required = false) String simulate) {
@@ -284,7 +416,9 @@ public class MockDeploymentController {
      * }
      * }</pre>
      */
-    @PostMapping("/runtime/health")
+    private final ConcurrentHashMap<String, Map<String, Object>> lastHeartbeats = new ConcurrentHashMap<>();
+
+    @PostMapping({"/runtime/heartbeat", "/runtime/health"})
     public ResponseEntity<Map<String, Object>> receiveHealthReport(
             @RequestBody Map<String, Object> healthReport,
             @RequestParam(value = "simulate", required = false) String simulate) {
@@ -299,6 +433,26 @@ public class MockDeploymentController {
 
         log.info("[MOCK][health] Heartbeat from edgeRuntimeId={} state={}", edgeRuntimeId, runtimeState);
         log.debug("[MOCK][health] Full payload: {}", healthReport);
+
+        Map<String, Object> heartbeat = new HashMap<>();
+        if (healthReport != null) {
+            heartbeat.putAll(healthReport);
+        }
+        heartbeat.put("timestamp", java.time.Instant.now().toString());
+
+        String deviceId = healthReport != null ? (String) healthReport.get("deviceId") : null;
+        String key = deviceId != null ? deviceId : edgeRuntimeId;
+        lastHeartbeats.put(key, heartbeat);
+
+        // Auto-register previously registered devices upon heartbeat if the mock control plane restarted
+        if (!"unknown".equals(edgeRuntimeId) && !registeredDevices.containsKey(edgeRuntimeId)) {
+            Map<String, Object> registration = new HashMap<>();
+            registration.put("edgeRuntimeId", edgeRuntimeId);
+            registration.put("version", "1.0.0");
+            registration.put("capabilities", Map.of("deviceType", "Auto-Recovered-On-Heartbeat"));
+            registeredDevices.put(edgeRuntimeId, registration);
+            log.info("[MOCK][health] Auto-registered previously unknown edge device: {}", edgeRuntimeId);
+        }
 
         return ResponseEntity.ok(Map.of(
                 "accepted",      true,
@@ -366,5 +520,17 @@ public class MockDeploymentController {
     @GetMapping("/internal/deployments/status")
     public ResponseEntity<Map<String, String>> getDeploymentStatusLog() {
         return ResponseEntity.ok(new HashMap<>(deploymentStatusLog));
+    }
+
+    /** Returns the current in-memory heartbeat log (diagnostic use only). */
+    @GetMapping("/internal/heartbeats")
+    public ResponseEntity<Map<String, Map<String, Object>>> getHeartbeats() {
+        return ResponseEntity.ok(new HashMap<>(lastHeartbeats));
+    }
+
+    /** Returns the current registered deployment manifests (diagnostic use only). */
+    @GetMapping("/internal/deployments")
+    public ResponseEntity<Map<String, Map<String, Object>>> getDynamicDeployments() {
+        return ResponseEntity.ok(new HashMap<>(dynamicDeployments));
     }
 }

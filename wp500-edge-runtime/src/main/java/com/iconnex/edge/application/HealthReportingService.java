@@ -46,6 +46,7 @@ public class HealthReportingService {
     private int maxConsecutiveFailures;
 
     private int consecutiveFailures = 0;
+    private long nextAllowedRunTime = 0L;
 
     // ── Scheduler ─────────────────────────────────────────────────────────────
 
@@ -60,14 +61,9 @@ public class HealthReportingService {
             return;
         }
 
-        // Simple backoff: if too many consecutive failures, log a warning and skip
-        if (consecutiveFailures >= maxConsecutiveFailures) {
-            log.warn("[HEALTH] Suppressing heartbeat after {} consecutive failures. " +
-                     "Will retry on next scheduled interval.", consecutiveFailures);
-            // After 2× the threshold, try again to detect recovery
-            if (consecutiveFailures >= maxConsecutiveFailures * 2) {
-                consecutiveFailures = maxConsecutiveFailures - 1; // allow one retry
-            }
+        long now = System.currentTimeMillis();
+        if (now < nextAllowedRunTime) {
+            log.debug("[HEALTH] Skipping heartbeat — backing off until {}", nextAllowedRunTime);
             return;
         }
 
@@ -75,14 +71,20 @@ public class HealthReportingService {
             HealthReportRequest report = buildReport();
             aiConnexClient.sendHealthReport(report);
             consecutiveFailures = 0;
+            nextAllowedRunTime = 0L;
             log.debug("[HEALTH] Heartbeat sent successfully. edgeRuntimeId={}", report.getEdgeRuntimeId());
         } catch (AiConnexClientException e) {
             consecutiveFailures++;
-            log.warn("[HEALTH] Heartbeat failed (HTTP {}, consecutive={}): {}",
-                    e.getHttpStatus(), consecutiveFailures, e.getMessage());
+            long backoffMs = Math.min(1000L * (long) Math.pow(2, consecutiveFailures), 300_000L); // Max 5 minutes
+            nextAllowedRunTime = System.currentTimeMillis() + backoffMs;
+            log.warn("[HEALTH] Heartbeat failed (HTTP {}, consecutive={}), backing off for {}ms: {}",
+                    e.getHttpStatus(), consecutiveFailures, backoffMs, e.getMessage());
         } catch (Exception e) {
             consecutiveFailures++;
-            log.warn("[HEALTH] Unexpected heartbeat error (consecutive={}): {}", consecutiveFailures, e.getMessage());
+            long backoffMs = Math.min(1000L * (long) Math.pow(2, consecutiveFailures), 300_000L); // Max 5 minutes
+            nextAllowedRunTime = System.currentTimeMillis() + backoffMs;
+            log.warn("[HEALTH] Unexpected heartbeat error (consecutive={}), backing off for {}ms: {}",
+                    consecutiveFailures, backoffMs, e.getMessage());
         }
     }
 

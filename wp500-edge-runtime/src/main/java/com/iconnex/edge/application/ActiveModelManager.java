@@ -68,9 +68,65 @@ public class ActiveModelManager {
     @Deprecated public IoMap getPreviousIoMap()         { return getLkgIoMap();    }
     public RuntimeState getRuntimeState()  { return runtimeState.get();   }
 
+    private static final java.util.Map<RuntimeState, java.util.Set<RuntimeState>> VALID_TRANSITIONS = java.util.Map.ofEntries(
+        java.util.Map.entry(RuntimeState.UNREGISTERED, java.util.Set.of(RuntimeState.REGISTERED, RuntimeState.IDLE, RuntimeState.ACTIVE, RuntimeState.DEGRADED, RuntimeState.DOWNLOADING, RuntimeState.LOADING)),
+        java.util.Map.entry(RuntimeState.REGISTERED, java.util.Set.of(RuntimeState.DEPLOYING, RuntimeState.IDLE, RuntimeState.DOWNLOADING)),
+        java.util.Map.entry(RuntimeState.IDLE, java.util.Set.of(RuntimeState.DEPLOYING, RuntimeState.REGISTERED, RuntimeState.DOWNLOADING, RuntimeState.LOADING, RuntimeState.ACTIVE)),
+        java.util.Map.entry(RuntimeState.DEPLOYING, java.util.Set.of(RuntimeState.DOWNLOADING, RuntimeState.DEGRADED, RuntimeState.LOADING, RuntimeState.UNLOADING, RuntimeState.DRAINING)),
+        java.util.Map.entry(RuntimeState.DOWNLOADING, java.util.Set.of(RuntimeState.VALIDATING, RuntimeState.DEGRADED)),
+        java.util.Map.entry(RuntimeState.VALIDATING, java.util.Set.of(RuntimeState.EXTRACTING, RuntimeState.LOADING, RuntimeState.DEGRADED)),
+        java.util.Map.entry(RuntimeState.EXTRACTING, java.util.Set.of(RuntimeState.DEPLOYING, RuntimeState.VALIDATING, RuntimeState.DEGRADED)),
+        java.util.Map.entry(RuntimeState.LOADING, java.util.Set.of(RuntimeState.ACTIVE, RuntimeState.DEGRADED, RuntimeState.WARMUP)),
+        java.util.Map.entry(RuntimeState.WARMUP, java.util.Set.of(RuntimeState.ACTIVE, RuntimeState.DEGRADED)),
+        java.util.Map.entry(RuntimeState.DRAINING, java.util.Set.of(RuntimeState.UNLOADING, RuntimeState.DEGRADED)),
+        java.util.Map.entry(RuntimeState.ACTIVE, java.util.Set.of(RuntimeState.UNLOADING, RuntimeState.DEGRADED, RuntimeState.ROLLBACK_ACTIVE, RuntimeState.UNREGISTERED, RuntimeState.LOADING, RuntimeState.DRAINING, RuntimeState.DOWNLOADING)),
+        java.util.Map.entry(RuntimeState.UNLOADING, java.util.Set.of(RuntimeState.IDLE, RuntimeState.DEGRADED, RuntimeState.UNREGISTERED, RuntimeState.LOADING)),
+        java.util.Map.entry(RuntimeState.DEGRADED, java.util.Set.of(RuntimeState.IDLE, RuntimeState.DEPLOYING, RuntimeState.UNLOADING, RuntimeState.ROLLBACK_ACTIVE, RuntimeState.DOWNLOADING, RuntimeState.DRAINING)),
+        java.util.Map.entry(RuntimeState.ROLLBACK_ACTIVE, java.util.Set.of(RuntimeState.ACTIVE, RuntimeState.DEGRADED, RuntimeState.IDLE, RuntimeState.DOWNLOADING))
+    );
+
     public void setRuntimeState(RuntimeState state) {
-        log.info("Runtime state transition: {} → {}", runtimeState.get(), state);
+        RuntimeState current = runtimeState.get();
+        if (current == state) {
+            return;
+        }
+        // DEGRADED and UNREGISTERED are always valid error/reset fallback destinations
+        if (state == RuntimeState.DEGRADED || state == RuntimeState.UNREGISTERED) {
+            log.info("Runtime state transition: {} → {}", current, state);
+            runtimeState.set(state);
+            return;
+        }
+        java.util.Set<RuntimeState> validDestinations = VALID_TRANSITIONS.get(current);
+        if (validDestinations == null || !validDestinations.contains(state)) {
+            log.error("Invalid runtime state transition attempted: {} → {}", current, state);
+            throw new IllegalStateException("Invalid runtime state transition: " + current + " -> " + state);
+        }
+        log.info("Runtime state transition: {} → {}", current, state);
         runtimeState.set(state);
+    }
+
+    public void primeActiveModel(EdgePackage pkg, IoMap ioMap) {
+        this.activePackage.set(pkg);
+        this.activeIoMap.set(ioMap);
+        log.info("[STARTUP] Primed active model in memory: {}", pkg != null ? pkg.getVersion().getPackageId() : "null");
+    }
+
+    public void primeLkgModel(EdgePackage pkg, IoMap ioMap) {
+        this.lkgPackage.set(pkg);
+        this.lkgIoMap.set(ioMap);
+        log.info("[STARTUP] Primed LKG model in memory: {}", pkg != null ? pkg.getVersion().getPackageId() : "null");
+    }
+
+    private void verifyMemoryAvailable() {
+        Runtime rt = Runtime.getRuntime();
+        long maxMem = rt.maxMemory();
+        long usedMem = rt.totalMemory() - rt.freeMemory();
+        long freeMemMb = (maxMem - usedMem) / (1024 * 1024);
+        int requiredMb = runtimeProperties.getRuntime().getMinimumFreeMemoryMB();
+        log.info("[MEMORY] Current JVM heap free: {}MB, required minimum: {}MB", freeMemMb, requiredMb);
+        if (freeMemMb < requiredMb) {
+            throw new IllegalStateException("Insufficient JVM heap memory: " + freeMemMb + "MB available, " + requiredMb + "MB required");
+        }
     }
 
     // ── Transactional load-and-promote (#2, #17, #20) ─────────────────────────
@@ -78,6 +134,8 @@ public class ActiveModelManager {
     /**
      * Transactional model promotion sequence (must be called while holding {@link #deploymentLock}).
      * <ol>
+     *   <li>Unload the current active model and environment cleanly (if any is active).</li>
+     *   <li>Verify available JVM heap memory matches the configured threshold.</li>
      *   <li>Load the model into the JNI ONNX session.</li>
      *   <li>Execute a synthetic warm-up inference run to verify runtime health.</li>
      *   <li>Promote the current active → LKG pointer (atomically).</li>
@@ -99,7 +157,25 @@ public class ActiveModelManager {
             throw new IllegalStateException("loadAndPersistPointers must be called while holding deploymentLock");
         }
 
-        setRuntimeState(RuntimeState.VALIDATING);
+        EdgePackage currentActive = activePackage.get();
+        IoMap currentActiveIoMap = activeIoMap.get();
+
+        // ── Step 0: Enforce Single Active Model sequential lifecycle ───────────
+        if (currentActive != null) {
+            log.info("[PROMOTE] Transitioning to DRAINING — waiting for active inferences to complete.");
+            setRuntimeState(RuntimeState.DRAINING);
+            engine.unloadModel();
+            setRuntimeState(RuntimeState.UNLOADING);
+            activePackage.set(null);
+            activeIoMap.set(null);
+            System.gc();
+            setRuntimeState(RuntimeState.IDLE);
+        }
+
+        // ── Step 0b: Verify memory threshold before model load ────────────────
+        verifyMemoryAvailable();
+
+        setRuntimeState(RuntimeState.LOADING);
         String newPkgId = packageToLoad.getVersion().getPackageId();
 
         // ── Step 1: JNI load ───────────────────────────────────────────────────
@@ -114,6 +190,7 @@ public class ActiveModelManager {
 
         // ── Step 2: Warm-up inference (#20) ────────────────────────────────────
         log.info("[PROMOTE] Running warm-up inference for package: {}", newPkgId);
+        setRuntimeState(RuntimeState.WARMUP);
         try {
             runWarmup(engine, ioMap);
         } catch (Throwable t) {
@@ -124,18 +201,17 @@ public class ActiveModelManager {
         }
 
         // ── Step 3: Promote current active → LKG (#17) ─────────────────────────
-        EdgePackage currentActive = activePackage.get();
         if (currentActive != null) {
             log.info("[PROMOTE] Promoting current active '{}' → LKG", currentActive.getVersion().getPackageId());
-            writePointerAtomic("lkg-pointer.json", buildPointerJson(currentActive));
+            writePointerAtomic("lkg-model.json", buildPointerJson(currentActive));
             lkgPackage.set(currentActive);
-            lkgIoMap.set(activeIoMap.get());
+            lkgIoMap.set(currentActiveIoMap);
             appendDeploymentHistory("PROMOTE_TO_LKG", currentActive.getVersion().getPackageId(), "Replaced by new deployment");
         }
 
         // ── Step 4: Write new active pointer (#1, #16) ─────────────────────────
         log.info("[PROMOTE] Writing new active pointer for package: {}", newPkgId);
-        writePointerAtomic("active-pointer.json", buildPointerJson(packageToLoad));
+        writePointerAtomic("active-model.json", buildPointerJson(packageToLoad));
 
         // ── Step 5: Update in-memory references ───────────────────────────────
         activePackage.set(packageToLoad);
@@ -201,7 +277,7 @@ public class ActiveModelManager {
             lkgPackage.set(null);
             lkgIoMap.set(null);
 
-            writePointerAtomic("active-pointer.json", buildPointerJson(fallback));
+            writePointerAtomic("active-model.json", buildPointerJson(fallback));
             setRuntimeState(RuntimeState.ACTIVE);
 
             appendDeploymentHistory("ROLLBACK_SUCCESS", fallback.getVersion().getPackageId(),

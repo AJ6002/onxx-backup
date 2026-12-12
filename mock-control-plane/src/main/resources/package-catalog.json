@@ -1,0 +1,16 @@
+[
+  {
+    "modelId": "motor-power-v1",
+    "name": "Motor Power Prediction",
+    "version": "1.0.0",
+    "checksum": "5f455baeca787ba24080d8b5e5da16e753c7ce4c99142a55d61761322cd014ea",
+    "description": "Predicts motor power consumption based on temperature and speed sensors."
+  },
+  {
+    "modelId": "anomaly-detection-v1",
+    "name": "IsolationForest Anomaly Detector",
+    "version": "1.0.0",
+    "checksum": "ebea22e1ac519cea6ddf32636fcdcbc182d97b63ccf270cc0e395b17c66edb1d",
+    "description": "Unsupervised anomaly detection for machine telemetry."
+  }
+]

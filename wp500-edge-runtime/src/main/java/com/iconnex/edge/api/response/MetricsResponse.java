@@ -29,4 +29,12 @@ public class MetricsResponse {
     private long healthHits;
     
     private List<String> recentEvents;
+
+    // Rich Diagnostics
+    private long freePhysicalMemoryMb;
+    private long totalPhysicalMemoryMb;
+    private long freeJvmMemoryMb;
+    private long totalJvmMemoryMb;
+    private long maxJvmMemoryMb;
+    private boolean jniSessionActive;
 }

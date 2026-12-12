@@ -28,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(addFilters = false)
 public class MetricsApiTests {
 
     @Autowired
@@ -48,6 +48,9 @@ public class MetricsApiTests {
 
     @Autowired
     private MetricsTracker metricsTracker;
+
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.iconnex.edge.application.StartupService startupService;
 
     private final Path testPackageDir = Paths.get("x:/TAS/onxx/packages/motor-power-v1");
 
@@ -94,7 +97,7 @@ public class MetricsApiTests {
         inputs.put("Test_Reg_6", 75.0f);
 
         PredictionRequest request = PredictionRequest.builder()
-                .modelId("motor-power-v1")
+                .deviceId("WP500-001")
                 .timestamp("2026-07-01T12:00:00Z")
                 .tags(inputs)
                 .build();

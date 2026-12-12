@@ -35,7 +35,7 @@ public class GenericRuntimeValidationTests {
     private InferenceEngine inferenceEngine;
 
     private final Path regressionPackageDir = Paths.get("x:/TAS/onxx/packages/motor-power-v1");
-    private final Path anomalyPackageDir = Paths.get("x:/TAS/onxx/packages/anomaly-detection-v1");
+    private final Path anomalyPackageDir = Paths.get("x:/TAS/onxx/packages/bearing-anomaly-v1");
 
     @AfterEach
     public void tearDown() {
@@ -81,7 +81,7 @@ public class GenericRuntimeValidationTests {
         inputs.put("Test_Reg_6", 75.0f);
 
         // 3. Perform inference
-        PredictionResult result = inferenceService.performInference("motor-power-v1", inputs);
+        PredictionResult result = inferenceService.performInference(inputs);
 
         // 4. Verify regression output target is mapped
         assertNotNull(result);
@@ -94,20 +94,20 @@ public class GenericRuntimeValidationTests {
 
     @Test
     public void testAnomalyDetectionModelDeploymentAndInference(@TempDir Path tempDir) throws Exception {
-        Path targetDir = tempDir.resolve("anomaly-detection-v1");
+        Path targetDir = tempDir.resolve("bearing-anomaly-v1");
         copyDirectory(anomalyPackageDir, targetDir);
 
         // 1. Deploy the anomaly detection package from isolation directory
         assertDoesNotThrow(() -> modelDeploymentService.deployPackage(targetDir, "mock-checksum-anomaly"));
         assertEquals(RuntimeState.ACTIVE, activeModelManager.getRuntimeState());
-        assertEquals("anomaly-detection-v1", activeModelManager.getActivePackage().getVersion().getPackageId());
+        assertEquals("bearing-anomaly-v1", activeModelManager.getActivePackage().getVersion().getPackageId());
 
         // 2. Prepare inputs matching anomaly io-map.json (requires Test_Reg_1 mapping to feature X)
         Map<String, Object> normalInputs = new HashMap<>();
         normalInputs.put("Test_Reg_1", 70.0f); // Normal temperature around 70C
 
         // 3. Run inference on normal input
-        PredictionResult normalResult = inferenceService.performInference("anomaly-detection-v1", normalInputs);
+        PredictionResult normalResult = inferenceService.performInference(normalInputs);
         assertNotNull(normalResult);
 
         // 4. Verify outputs are mapped to targets (Anomaly_Label, Anomaly_Score)
@@ -123,7 +123,7 @@ public class GenericRuntimeValidationTests {
         Map<String, Object> anomalyInputs = new HashMap<>();
         anomalyInputs.put("Test_Reg_1", 120.0f); // Extreme temperature (anomalous)
 
-        PredictionResult anomalyResult = inferenceService.performInference("anomaly-detection-v1", anomalyInputs);
+        PredictionResult anomalyResult = inferenceService.performInference(anomalyInputs);
         Float anomalyLabel = anomalyResult.getPredictions().get("Anomaly_Label");
         Float anomalyScore = anomalyResult.getPredictions().get("Anomaly_Score");
         System.out.println("Anomaly prediction label: " + anomalyLabel + ", score: " + anomalyScore);

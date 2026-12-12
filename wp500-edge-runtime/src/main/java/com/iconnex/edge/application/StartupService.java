@@ -6,6 +6,8 @@ import com.iconnex.edge.configuration.RuntimeProperties;
 import com.iconnex.edge.domain.EdgePackage;
 import com.iconnex.edge.domain.ModelVersion;
 import com.iconnex.edge.domain.RuntimeState;
+import com.iconnex.edge.configuration.IoMap;
+import com.iconnex.edge.infrastructure.parser.IoMapParser;
 import com.iconnex.edge.infrastructure.InferenceEngine;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,7 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
     private final InferenceEngine            inferenceEngine;
     private final RuntimeRegistrationService registrationService;
     private final AuditReportingService      auditReportingService;
+    private final IoMapParser                ioMapParser;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -124,9 +127,9 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
             handleInterruptedDeploymentState();
 
             // ── Step 2: Attempt active pointer load ───────────────────────────
-            Path activePointerFile = resolvePointerFile("active-pointer.json");
+            Path activePointerFile = resolvePointerFile("active-model.json");
             if (activePointerFile == null || !Files.exists(activePointerFile)) {
-                log.info("[STARTUP] No active-pointer.json found — starting in UNREGISTERED state.");
+                log.info("[STARTUP] No active-model.json found — starting in UNREGISTERED state.");
                 activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
                 return;
             }
@@ -139,7 +142,18 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
                 log.info("[STARTUP] Loading active model from pointer: {}",
                          activePackage.getVersion().getPackageId());
                 inferenceEngine.loadModel(modelPath);
-                activeModelManager.getActivePackage(); // force ref — set internally below
+
+                // Prime active model in-memory references
+                IoMap ioMap = null;
+                Path ioMapPath = activePackage.getExtractionPath().resolve("io-map.json");
+                if (Files.exists(ioMapPath)) {
+                    try {
+                        ioMap = ioMapParser.parse(ioMapPath);
+                    } catch (Exception e) {
+                        log.warn("[STARTUP] Failed to parse active io-map.json: {}", e.getMessage());
+                    }
+                }
+                activeModelManager.primeActiveModel(activePackage, ioMap);
 
                 // Directly set state (not through transactional promote — this is a reload, not a new deployment)
                 activeModelManager.setRuntimeState(RuntimeState.ACTIVE);
@@ -209,7 +223,7 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
     // ── LKG fallback (#5) ────────────────────────────────────────────────────
 
     private void attemptLkgFallback() {
-        Path lkgPointerFile = resolvePointerFile("lkg-pointer.json");
+        Path lkgPointerFile = resolvePointerFile("lkg-model.json");
         if (lkgPointerFile == null || !Files.exists(lkgPointerFile)) {
             log.warn("[STARTUP] No LKG pointer available. Entering UNREGISTERED state.");
             activeModelManager.unloadModel(inferenceEngine);
@@ -223,6 +237,20 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
 
             log.info("[STARTUP] Loading LKG fallback model: {}", lkgPackage.getVersion().getPackageId());
             inferenceEngine.loadModel(lkgModelPath);
+
+            // Prime LKG package as active, and clear the LKG slot (successful rollback)
+            IoMap ioMap = null;
+            Path ioMapPath = lkgPackage.getExtractionPath().resolve("io-map.json");
+            if (Files.exists(ioMapPath)) {
+                try {
+                    ioMap = ioMapParser.parse(ioMapPath);
+                } catch (Exception e) {
+                    log.warn("[STARTUP] Failed to parse LKG io-map.json: {}", e.getMessage());
+                }
+            }
+            activeModelManager.primeActiveModel(lkgPackage, ioMap);
+            activeModelManager.primeLkgModel(null, null);
+
             activeModelManager.setRuntimeState(RuntimeState.ACTIVE);
             log.info("[STARTUP] LKG fallback loaded successfully.");
 
@@ -234,10 +262,20 @@ public class StartupService implements ApplicationListener<ApplicationReadyEvent
     }
 
     private void loadLkgPointerIfPresent() {
-        Path lkgPointerFile = resolvePointerFile("lkg-pointer.json");
+        Path lkgPointerFile = resolvePointerFile("lkg-model.json");
         if (lkgPointerFile == null || !Files.exists(lkgPointerFile)) return;
         try {
-            readEdgePackageFromPointer(lkgPointerFile);
+            EdgePackage lkgPackage = readEdgePackageFromPointer(lkgPointerFile);
+            IoMap ioMap = null;
+            Path ioMapPath = lkgPackage.getExtractionPath().resolve("io-map.json");
+            if (Files.exists(ioMapPath)) {
+                try {
+                    ioMap = ioMapParser.parse(ioMapPath);
+                } catch (Exception e) {
+                    log.warn("[STARTUP] Failed to parse LKG io-map.json: {}", e.getMessage());
+                }
+            }
+            activeModelManager.primeLkgModel(lkgPackage, ioMap);
             log.debug("[STARTUP] LKG pointer primed from disk.");
         } catch (Exception e) {
             log.warn("[STARTUP] Could not read LKG pointer on startup: {}", e.getMessage());

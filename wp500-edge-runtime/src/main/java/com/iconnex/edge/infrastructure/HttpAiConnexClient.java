@@ -36,23 +36,36 @@ public class HttpAiConnexClient implements AiConnexClient {
 
     private final RestClient restClient;
 
-    public HttpAiConnexClient(
-            @Value("${wp500.ai-connex.base-url:http://localhost:8082}") String baseUrl,
-            @Value("${wp500.ai-connex.timeout-seconds:10}") int timeoutSeconds) {
+    public HttpAiConnexClient(com.iconnex.edge.configuration.RuntimeProperties runtimeProperties) {
+        String baseUrl = runtimeProperties.getControlPlane().getBaseUrl();
+        int connectTimeout = runtimeProperties.getControlPlane().getConnectTimeoutMs();
+        int readTimeout = runtimeProperties.getControlPlane().getReadTimeoutMs();
+
+        org.springframework.http.client.SimpleClientHttpRequestFactory requestFactory = 
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(connectTimeout);
+        requestFactory.setReadTimeout(readTimeout);
 
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
+                .requestFactory(requestFactory)
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .defaultHeader("Accept",       MediaType.APPLICATION_JSON_VALUE)
                 .build();
 
-        log.info("[CONNEX-CLIENT] Initialized HttpAiConnexClient. Base URL: {}, Timeout: {}s",
-                baseUrl, timeoutSeconds);
+        log.info("[CONNEX-CLIENT] Initialized HttpAiConnexClient. Base URL: {}, ConnectTimeout: {}ms, ReadTimeout: {}ms",
+                baseUrl, connectTimeout, readTimeout);
     }
 
     // ── POST /api/v1/runtime/register ─────────────────────────────────────────
 
     @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
     public RegistrationResponse register(RegistrationRequest request) {
         log.info("[CONNEX-CLIENT] Registering runtime. deviceSerial={}", request.getDeviceSerial());
         try {
@@ -72,6 +85,12 @@ public class HttpAiConnexClient implements AiConnexClient {
     // ── GET /api/v1/deployments/by-reference/{id} ────────────────────────────
 
     @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
     public DeploymentManifestResponse resolveDeploymentManifest(String deploymentRefId,
                                                                   String edgeRuntimeId,
                                                                   String requestId) {
@@ -97,6 +116,12 @@ public class HttpAiConnexClient implements AiConnexClient {
     // ── POST /api/v1/deployments/status ─────────────────────────────────────
 
     @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
     public void reportDeploymentStatus(DeploymentStatusRequest request) {
         log.info("[CONNEX-CLIENT] Reporting deployment status. ref={} status={} edgeRuntimeId={}",
                 request.getDeploymentRefId(), request.getStatus(), request.getEdgeRuntimeId());
@@ -116,6 +141,12 @@ public class HttpAiConnexClient implements AiConnexClient {
     // ── POST /api/v1/runtime/health ──────────────────────────────────────────
 
     @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
     public void sendHealthReport(HealthReportRequest report) {
         log.debug("[CONNEX-CLIENT] Sending health heartbeat. edgeRuntimeId={} state={}",
                 report.getEdgeRuntimeId(), report.getRuntimeState());
@@ -135,6 +166,12 @@ public class HttpAiConnexClient implements AiConnexClient {
     // ── POST /api/v1/audit/events ────────────────────────────────────────────
 
     @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
     public void sendAuditEvents(AuditEventBatchRequest batch) {
         int count = batch.getEvents() != null ? batch.getEvents().size() : 0;
         log.info("[CONNEX-CLIENT] Uploading audit events batch. count={} edgeRuntimeId={}",
@@ -149,6 +186,64 @@ public class HttpAiConnexClient implements AiConnexClient {
                     .toBodilessEntity();
         } catch (Exception e) {
             throw wrapException("/api/v1/audit/events", e);
+        }
+    }
+
+    @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 3,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000, multiplier = 2.0, maxDelay = 10000)
+    )
+    public java.util.List<String> getPendingDeployments(String edgeRuntimeId) {
+        log.debug("[CONNEX-CLIENT] Querying pending deployments for edgeRuntimeId={}", edgeRuntimeId);
+        try {
+            @SuppressWarnings("unchecked")
+            java.util.List<java.util.Map<String, Object>> response = restClient.get()
+                    .uri("/api/v1/deployments/pending")
+                    .header("X-Edge-Runtime-Id", edgeRuntimeId != null ? edgeRuntimeId : "unknown")
+                    .header("X-Request-Id",      java.util.UUID.randomUUID().toString())
+                    .retrieve()
+                    .body(java.util.List.class);
+
+            java.util.List<String> pendingRefs = new java.util.ArrayList<>();
+            if (response != null) {
+                for (java.util.Map<String, Object> item : response) {
+                    String refId = (String) item.get("deploymentRefId");
+                    if (refId != null) {
+                        pendingRefs.add(refId);
+                    }
+                }
+            }
+            return pendingRefs;
+        } catch (Exception e) {
+            throw wrapException("/api/v1/deployments/pending", e);
+        }
+    }
+
+    // ── POST /api/v1/inference-results ───────────────────────────────────────
+
+    @Override
+    @org.springframework.retry.annotation.Retryable(
+            retryFor = {AiConnexClientException.class},
+            exceptionExpression = "httpStatus == -1 or httpStatus >= 500",
+            maxAttempts = 2,
+            backoff = @org.springframework.retry.annotation.Backoff(delay = 1000)
+    )
+    public void sendInferenceResult(InferenceResultRequest request) {
+        log.debug("[CONNEX-CLIENT] Sending inference result. modelId={} deviceId={}",
+                request.getModelId(), request.getDeviceId());
+        try {
+            restClient.post()
+                    .uri("/api/v1/inference-results")
+                    .header("X-Edge-Runtime-Id", request.getDeviceId() != null ? request.getDeviceId() : "unknown")
+                    .header("X-Request-Id",      java.util.UUID.randomUUID().toString())
+                    .body(request)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception e) {
+            throw wrapException("/api/v1/inference-results", e);
         }
     }
 

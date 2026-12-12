@@ -8,8 +8,8 @@
   "modelVersion": "1.0.0",
   "configVersion": "1.0.0",
   "artifact": {
-    "url": "http://192.168.1.177:8082/packages/motor-power-v1.zip",
-    "checksum": "8a29f4a13e66e08d48bd258a59e16fa872d3a94114b01c80c1395da985fc375b"
+    "url": "https://iconnex-edge-packages-akshay.s3.amazonaws.com/motor-power-v1/motor-power-v1.zip",
+    "checksum": "5f455baeca787ba24080d8b5e5da16e753c7ce4c99142a55d61761322cd014ea"
   },
   "expiresAt": "2027-01-01T00:00:00Z",
   "runtimeCompatibility": {

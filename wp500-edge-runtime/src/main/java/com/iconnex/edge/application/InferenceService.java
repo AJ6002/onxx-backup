@@ -35,7 +35,7 @@ public class InferenceService {
             }
     );
 
-    public PredictionResult performInference(String requestedModelId, Map<String, ?> requestInputs) throws IOException {
+    public PredictionResult performInference(Map<String, ?> requestInputs) throws IOException {
         if (activeModelManager.getRuntimeState() != com.iconnex.edge.domain.RuntimeState.ACTIVE) {
             throw new IllegalStateException("Runtime is not ready. Current state: " + activeModelManager.getRuntimeState());
         }
@@ -43,11 +43,6 @@ public class InferenceService {
         EdgePackage activePackage = activeModelManager.getActivePackage();
         if (activePackage == null) {
             throw new IllegalStateException("No active model package deployed");
-        }
-
-        String activeId = activePackage.getVersion().getPackageId();
-        if (!activeId.equals(requestedModelId)) {
-            throw new IllegalArgumentException("Requested modelId '" + requestedModelId + "' does not match active model '" + activeId + "'");
         }
 
         // Get IoMap from cache, or fall back to parsing from disk

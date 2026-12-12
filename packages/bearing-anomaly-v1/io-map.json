@@ -1,0 +1,18 @@
+{
+  "inputs": [
+    {
+      "feature": "X",
+      "source": "Test_Reg_1"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "target": "Anomaly_Label"
+    },
+    {
+      "name": "scores",
+      "target": "Anomaly_Score"
+    }
+  ]
+}

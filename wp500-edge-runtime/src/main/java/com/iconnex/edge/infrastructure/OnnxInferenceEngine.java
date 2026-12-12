@@ -159,11 +159,6 @@ public class OnnxInferenceEngine implements InferenceEngine, AutoCloseable {
             }
             session = null;
         }
-    }
-
-    @Override
-    public void close() {
-        unloadModel();
         if (env != null) {
             try {
                 env.close();
@@ -173,6 +168,23 @@ public class OnnxInferenceEngine implements InferenceEngine, AutoCloseable {
             }
             env = null;
         }
+        // Force garbage collection of native off-heap allocations immediately
+        System.gc();
+    }
+
+    @Override
+    public boolean isLoaded() {
+        rwLock.readLock().lock();
+        try {
+            return session != null;
+        } finally {
+            rwLock.readLock().unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        unloadModel();
     }
 
     private Map<String, OnnxTensor> prepareInputs(Map<String, Float> inputs, java.util.List<String> orderedFeatures) throws OrtException {

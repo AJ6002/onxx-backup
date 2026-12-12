@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(addFilters = false)
 public class InferenceApiTests {
 
     @Autowired
@@ -43,6 +43,9 @@ public class InferenceApiTests {
 
     @Autowired
     private InferenceEngine inferenceEngine;
+
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.iconnex.edge.application.StartupService startupService;
 
     private final Path testPackageDir = Paths.get("x:/TAS/onxx/packages/motor-power-v1");
 
@@ -70,7 +73,7 @@ public class InferenceApiTests {
         inputs.put("Test_Reg_6", 75.0f);
 
         PredictionRequest request = PredictionRequest.builder()
-                .modelId("motor-power-v1")
+                .deviceId("WP500-001")
                 .timestamp("2026-07-01T12:00:00Z")
                 .tags(inputs)
                 .build();
@@ -97,7 +100,7 @@ public class InferenceApiTests {
         inputs.put("Test_Reg_6", 75.0f);
 
         PredictionRequest request = PredictionRequest.builder()
-                .modelId("motor-power-v1")
+                .deviceId("WP500-001")
                 .timestamp("2026-07-01T12:00:00Z")
                 .tags(inputs)
                 .build();
@@ -127,7 +130,7 @@ public class InferenceApiTests {
         inputs.put("Test_Reg_6", 75.0f);
 
         PredictionRequest request = PredictionRequest.builder()
-                .modelId("motor-power-v1")
+                .deviceId("WP500-001")
                 .timestamp("2026-07-01T12:00:00Z")
                 .tags(inputs)
                 .build();
@@ -139,4 +142,29 @@ public class InferenceApiTests {
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isServiceUnavailable());
     }
+
+    @Test
+    public void testInferenceRejectedWhenDraining() throws Exception {
+        // Transition directly to DRAINING (simulates a model-switch mid-request window)
+        activeModelManager.setRuntimeState(RuntimeState.DRAINING);
+
+        Map<String, Object> inputs = new HashMap<>();
+        inputs.put("Test_Reg_1", 25.0f);
+
+        PredictionRequest request = PredictionRequest.builder()
+                .deviceId("test-device")
+                .timestamp("2026-07-02T12:00:00Z")
+                .tags(inputs)
+                .build();
+
+        // DRAINING must cause HTTP 503 — no inference permitted during model eviction
+        mockMvc.perform(post("/api/v1/inference")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isServiceUnavailable());
+
+        // Restore to UNREGISTERED for tearDown to work cleanly
+        activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
+    }
 }
+

@@ -1,0 +1,8 @@
+wp500:
+  runtime:
+    minimum-free-memory-mb: 0
+
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration

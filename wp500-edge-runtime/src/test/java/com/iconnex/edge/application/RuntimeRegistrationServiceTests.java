@@ -40,14 +40,19 @@ public class RuntimeRegistrationServiceTests {
 
     private AiConnexClient mockClient;
     private RuntimeProperties runtimeProperties;
+    private ActiveModelManager mockActiveModelManager;
     private RuntimeRegistrationService registrationService;
 
     @BeforeEach
     public void setup() throws Exception {
-        mockClient         = Mockito.mock(AiConnexClient.class);
-        runtimeProperties  = mockRuntimeProperties(tempWorkspace.toString());
+        mockClient             = Mockito.mock(AiConnexClient.class);
+        runtimeProperties      = mockRuntimeProperties(tempWorkspace.toString());
+        mockActiveModelManager = Mockito.mock(ActiveModelManager.class);
+        
+        when(mockActiveModelManager.getRuntimeState()).thenReturn(com.iconnex.edge.domain.RuntimeState.UNREGISTERED);
+
         registrationService = new RuntimeRegistrationService(
-                mockClient, runtimeProperties, new ObjectMapper());
+                mockClient, runtimeProperties, new ObjectMapper(), mockActiveModelManager);
     }
 
     // ── Scenario: First boot (no device-id.json) ──────────────────────────────

@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(addFilters = false)
 public class ModelInstallationApiTests {
 
     @Autowired
@@ -46,6 +46,9 @@ public class ModelInstallationApiTests {
 
     @MockBean
     private PackageInstallationService packageInstallationService;
+
+    @MockBean
+    private com.iconnex.edge.application.StartupService startupService;
 
     @BeforeEach
     public void setup() {
@@ -88,6 +91,10 @@ public class ModelInstallationApiTests {
             }
             @Override
             public void unloadModel() {}
+            @Override
+            public boolean isLoaded() {
+                return true;
+            }
         });
 
         mockMvc.perform(get("/api/v1/models/current"))

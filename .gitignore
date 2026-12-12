@@ -41,4 +41,6 @@ __pycache__/
 **/session_facts.json
 **/active-pointer.json
 **/lkg-pointer.json
+**/active-model.json
+**/lkg-model.json
 **/deployment-state.json

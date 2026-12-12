@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI ConneX - Control Plane Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+    <div class="dashboard-wrapper">
+        <!-- Global Navigation & Status Header -->
+        <header class="main-header">
+            <div class="header-logo">
+                <div class="logo-icon">
+                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2ZM13 17H11V15H13V17ZM13 13H11V7H13V13Z" fill="currentColor"/>
+                    </svg>
+                </div>
+                <div class="logo-text">
+                    <h1>AI ConneX — Edge Control Plane</h1>
+                </div>
+            </div>
+            
+            <div class="header-status">
+                <div class="status-pill offline" id="runtime-status-pill">
+                    <span class="status-indicator"></span>
+                    <span class="status-label">OFFLINE</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content Grid -->
+        <main class="dashboard-grid">
+            
+            <!-- Column Left: Catalog & Active Node -->
+            <div class="grid-column left-column">
+                
+                <!-- Section 1: Available Model Packages -->
+                <section class="card model-catalog-section">
+                    <h2 class="section-title">
+                        <span class="icon-wrap blue-tint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+                        </span>
+                        Available Model Packages
+                    </h2>
+                    <div class="model-cards-container" id="model-catalog-container">
+                        <div class="loading-state">Loading model catalog...</div>
+                    </div>
+                </section>
+
+                <!-- Section 2: Active Runtime Node Monitor -->
+                <section class="card runtime-monitor-section">
+                    <h2 class="section-title">
+                        <span class="icon-wrap purple-tint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+                        </span>
+                        WP500 Execution Node Monitor
+                    </h2>
+                    <div class="node-metrics-grid">
+                        <div class="metric-card">
+                            <span class="metric-label">Device ID</span>
+                            <span class="metric-value font-mono" id="node-id">-</span>
+                        </div>
+                        <div class="metric-card">
+                            <span class="metric-label">Connection State</span>
+                            <span class="metric-value" id="node-state">-</span>
+                        </div>
+                        <div class="metric-card">
+                            <span class="metric-label">Active Model</span>
+                            <span class="metric-value font-mono" id="node-active-model">-</span>
+                        </div>
+                        <div class="metric-card">
+                            <span class="metric-label">JVM Heap Usage</span>
+                            <span class="metric-value" id="node-memory">-</span>
+                        </div>
+                        <div class="metric-card">
+                            <span class="metric-label">OS CPU Load</span>
+                            <span class="metric-value" id="node-cpu">-</span>
+                        </div>
+                        <div class="metric-card">
+                            <span class="metric-label">Last Heartbeat</span>
+                            <span class="metric-value" id="node-heartbeat">-</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Section 2.5: Interactive Inference Tester -->
+                <section class="card inference-tester-section">
+                    <h2 class="section-title">
+                        <span class="icon-wrap blue-tint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                        </span>
+                        Interactive Inference Testing Panel
+                    </h2>
+
+                    <!-- Header Options: Node Target selection and API Key -->
+                    <div class="tester-header-row">
+                        <div class="tester-input-group">
+                            <label for="tester-target-url">Target Runtime Node</label>
+                            <input type="text" id="tester-target-url" value="http://localhost:8081" placeholder="http://localhost:8081" onchange="detectTargetPlatform()">
+                        </div>
+                        <div class="tester-input-group">
+                            <label for="tester-api-key">X-API-Key Header</label>
+                            <input type="text" id="tester-api-key" value="demo-key" placeholder="API key">
+                        </div>
+                    </div>
+
+                    <!-- Dynamic tags input container -->
+                    <div id="tester-inputs-container">
+                        <div class="loading-state">Querying active model input features...</div>
+                    </div>
+
+                    <div class="tester-submit-row">
+                        <button class="btn-deploy" id="btn-submit-inference" onclick="executeInference()" disabled>Run Inference</button>
+                        <span class="font-mono text-muted" id="tester-platform-label">Platform: Laptop (localhost)</span>
+                    </div>
+
+                    <!-- Interactive response panel -->
+                    <div class="tester-results-card" style="display: none;" id="tester-results-container">
+                        <div class="tester-results-header">
+                            <span>INFERENCE RESPONSE</span>
+                            <span id="tester-latency-label">0 ms</span>
+                        </div>
+                        <div class="tester-results-body" id="tester-results-body">
+                            <!-- Dynamic key value outputs -->
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+
+            <!-- Column Right: Deployment Pipelines & History -->
+            <div class="grid-column right-column">
+                
+                <!-- Section 3: Active Deployment Tracking -->
+                <section class="card active-deployment-section">
+                    <h2 class="section-title">
+                        <span class="icon-wrap yellow-tint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></svg>
+                        </span>
+                        Active Deployment Pipeline
+                    </h2>
+                    <div class="pipeline-card-content" id="pipeline-card">
+                        <div class="pipeline-header">
+                            <span class="font-mono text-muted" id="pipeline-ref-id">No active deployment</span>
+                        </div>
+                        <div class="pipeline-stages-flow" id="pipeline-container">
+                            <div class="pipeline-empty-state">No deployment currently active.</div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Section 4: Deployment History -->
+                <section class="card deployment-history-section">
+                    <h2 class="section-title">
+                        <span class="icon-wrap red-tint">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                        </span>
+                        Deployment Metadata Log History
+                    </h2>
+                    <div class="table-container">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Ref ID</th>
+                                    <th>Model ID</th>
+                                    <th>S3 packageUrl</th>
+                                    <th>Status Badge</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deployment-history-tbody">
+                                <!-- Dynamic Log entries -->
+                                <tr>
+                                    <td colspan="4" class="empty-row">No deployments recorded.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+            </div>
+
+        </main>
+    </div>
+    <script src="/app.js?v=2"></script>
+</body>
+</html>

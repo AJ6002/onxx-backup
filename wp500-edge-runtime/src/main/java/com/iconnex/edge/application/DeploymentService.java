@@ -61,6 +61,13 @@ public class DeploymentService {
      * @throws IOException on installation pipeline failure
      */
     public void resolveAndInstall(String deploymentRefId) throws IOException {
+        if (deploymentRefId == null || deploymentRefId.isBlank()) {
+            throw new IllegalArgumentException("deploymentRefId must not be null or blank");
+        }
+        if (!deploymentRefId.matches("^DEPLOY-[A-Za-z0-9-]+$")) {
+            throw new IllegalArgumentException("Invalid deploymentRefId format: " + deploymentRefId);
+        }
+
         String requestId     = UUID.randomUUID().toString();
         String edgeRuntimeId = registrationService.getEdgeRuntimeId();
 

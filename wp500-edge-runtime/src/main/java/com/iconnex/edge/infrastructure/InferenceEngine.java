@@ -29,4 +29,11 @@ public interface InferenceEngine {
      * Unloads the loaded model and releases native resources.
      */
     void unloadModel();
+
+    /**
+     * Checks if a model JNI session is currently loaded.
+     *
+     * @return true if loaded, false otherwise.
+     */
+    boolean isLoaded();
 }

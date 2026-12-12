@@ -23,4 +23,11 @@ public class ModelDescriptorTests {
         assertEquals("anomaly_score", descriptor.getOutputs().get(0).getName());
         assertEquals("PLC.ANOMALY", descriptor.getOutputs().get(0).getTarget());
     }
+
+    @Test
+    public void testNewStatesExist() {
+        assertNotNull(RuntimeState.valueOf("DRAINING"));
+        assertNotNull(RuntimeState.valueOf("WARMUP"));
+    }
 }
+

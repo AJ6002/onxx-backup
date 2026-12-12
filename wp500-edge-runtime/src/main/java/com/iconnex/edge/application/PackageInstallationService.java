@@ -49,6 +49,13 @@ public class PackageInstallationService {
     // ─────────────────────────────────────────────────────────────────────────
 
     public void installPackage(String downloadUrl, String expectedChecksum) throws IOException {
+        if (downloadUrl == null || (!downloadUrl.startsWith("http://") && !downloadUrl.startsWith("https://"))) {
+            throw new IllegalArgumentException("Invalid download URL: " + downloadUrl);
+        }
+        if (expectedChecksum == null || !expectedChecksum.matches("^[a-f0-9]{64}$")) {
+            throw new IllegalArgumentException("Invalid or missing SHA-256 expected checksum");
+        }
+
         log.info("[INSTALL] Starting package installation. URL: {}", downloadUrl);
         metricsTracker.addEvent("Initiated installation process for package.");
 

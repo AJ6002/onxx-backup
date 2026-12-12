@@ -31,7 +31,7 @@ public class EngineAndLifecycleTests {
 
     @Test
     public void testOnnxInferenceEngineExecution() throws IOException {
-        Path modelPath = Paths.get("x:/TAS/onxx/packages/motor-power-v1/motor_power_model.onnx");
+        Path modelPath = Paths.get("x:/TAS/onxx/packages/motor-power-v1/model.onnx");
         assertTrue(modelPath.toFile().exists(), "ONNX model file must exist for testing");
 
         // 1. Load model
@@ -68,13 +68,13 @@ public class EngineAndLifecycleTests {
 
     @Test
     public void testActiveModelManagerLifecycle() throws IOException {
-        Path modelPath = Paths.get("x:/TAS/onxx/packages/motor-power-v1/motor_power_model.onnx");
+        Path modelPath = Paths.get("x:/TAS/onxx/packages/motor-power-v1/model.onnx");
 
         // Prepare package details
         ModelVersion v1 = ModelVersion.builder()
                 .packageId("motor-power-v1")
                 .packageVersion("1.0.0")
-                .modelVersionId("motor_power_model.onnx")
+                .modelVersionId("model.onnx")
                 .checksum("checksum-v1")
                 .build();
 
@@ -98,7 +98,7 @@ public class EngineAndLifecycleTests {
         ModelVersion v2 = ModelVersion.builder()
                 .packageId("motor-power-v2")
                 .packageVersion("2.0.0")
-                .modelVersionId("motor_power_model.onnx")
+                .modelVersionId("model.onnx")
                 .checksum("checksum-v2")
                 .build();
 
@@ -145,4 +145,28 @@ public class EngineAndLifecycleTests {
     private void logPredictions(Map<String, Float> predictions) {
         predictions.forEach((k, v) -> System.out.println("Output Name: " + k + ", Predicted Value: " + v));
     }
+
+    @Test
+    public void testNewTransitionsAllowed() {
+        // Reset to a known neutral state
+        activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
+        activeModelManager.setRuntimeState(RuntimeState.ACTIVE);
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.DOWNLOADING));
+
+        activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
+        activeModelManager.setRuntimeState(RuntimeState.ACTIVE);
+        activeModelManager.setRuntimeState(RuntimeState.ROLLBACK_ACTIVE);
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.DOWNLOADING));
+
+        activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
+        activeModelManager.setRuntimeState(RuntimeState.ACTIVE);
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.DRAINING));
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.UNLOADING));
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.LOADING));
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.WARMUP));
+        assertDoesNotThrow(() -> activeModelManager.setRuntimeState(RuntimeState.ACTIVE));
+        // Restore for other tests
+        activeModelManager.setRuntimeState(RuntimeState.UNREGISTERED);
+    }
 }
+

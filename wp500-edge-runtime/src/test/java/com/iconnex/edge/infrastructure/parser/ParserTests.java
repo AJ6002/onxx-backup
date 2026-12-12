@@ -37,7 +37,7 @@ public class ParserTests {
                   "schemaVersion": "1.0",
                   "packageId": "motor-power-v1",
                   "version": "1.0.0",
-                  "modelFile": "motor_power_model.onnx",
+                  "modelFile": "model.onnx",
                   "modelType": "regression",
                   "createdBy": "Akshay",
                   "createdDate": "2026-06-19",
@@ -52,7 +52,7 @@ public class ParserTests {
         assertEquals("1.0", manifest.getSchemaVersion());
         assertEquals("motor-power-v1", manifest.getPackageId());
         assertEquals("1.0.0", manifest.getVersion());
-        assertEquals("motor_power_model.onnx", manifest.getModelFile());
+        assertEquals("model.onnx", manifest.getModelFile());
         assertEquals("regression", manifest.getModelType());
         assertEquals("Akshay", manifest.getCreatedBy());
         assertEquals("2026-06-19", manifest.getCreatedDate());
@@ -66,11 +66,11 @@ public class ParserTests {
                   "schemaVersion": "1.0",
                   "packageId": "motor-power-v1",
                   "version": "1.0.0",
-                  "modelFile": "motor_power_model.onnx",
+                  "modelFile": "model.onnx",
                   "modelType": "regression",
                   "files": [
                     {
-                      "name": "motor_power_model.onnx",
+                      "name": "model.onnx",
                       "sha256": "d4e5f6a7b8c9"
                     },
                     {
@@ -88,7 +88,7 @@ public class ParserTests {
         assertEquals("motor-power-v1", manifest.getPackageId());
         assertNotNull(manifest.getFiles());
         assertEquals(2, manifest.getFiles().size());
-        assertEquals("motor_power_model.onnx", manifest.getFiles().get(0).getName());
+        assertEquals("model.onnx", manifest.getFiles().get(0).getName());
         assertEquals("d4e5f6a7b8c9", manifest.getFiles().get(0).getSha256());
         assertEquals("io-map.json", manifest.getFiles().get(1).getName());
         assertEquals("a7b8c9d4e5f6", manifest.getFiles().get(1).getSha256());
@@ -130,7 +130,7 @@ public class ParserTests {
                 inference:
                   intervalSeconds: 30
                 model:
-                  file: motor_power_model.onnx
+                  file: model.onnx
                 logging:
                   level: INFO
                 """;
@@ -140,7 +140,7 @@ public class ParserTests {
         RuntimeConfig config = runtimeConfigParser.parse(file);
         assertNotNull(config);
         assertEquals(30, config.getInference().getIntervalSeconds());
-        assertEquals("motor_power_model.onnx", config.getModel().getFile());
+        assertEquals("model.onnx", config.getModel().getFile());
         assertEquals("INFO", config.getLogging().getLevel());
     }
 

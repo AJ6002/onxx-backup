@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>Spec reference: {@code specs/model-installation-api/spec.md}
  */
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(addFilters = false)
 public class DeploymentInstallApiTests {
 
     @Autowired
@@ -49,6 +49,9 @@ public class DeploymentInstallApiTests {
 
     @Autowired
     private InferenceEngine inferenceEngine;
+
+    @MockBean
+    private com.iconnex.edge.application.StartupService startupService;
 
     /** Mock out DeploymentService so no real HTTP call to mock-control-plane is made. */
     @MockBean

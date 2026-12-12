@@ -6,6 +6,7 @@ import com.iconnex.edge.application.port.AiConnexClientException;
 import com.iconnex.edge.application.port.dto.RegistrationRequest;
 import com.iconnex.edge.application.port.dto.RegistrationResponse;
 import com.iconnex.edge.configuration.RuntimeProperties;
+import com.iconnex.edge.domain.RuntimeState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -46,9 +47,10 @@ public class RuntimeRegistrationService {
 
     private static final String DEVICE_ID_FILE = "device-id.json";
 
-    private final AiConnexClient    aiConnexClient;
-    private final RuntimeProperties runtimeProperties;
-    private final ObjectMapper      objectMapper;
+    private final AiConnexClient      aiConnexClient;
+    private final RuntimeProperties   runtimeProperties;
+    private final ObjectMapper        objectMapper;
+    private final ActiveModelManager  activeModelManager;
 
     /**
      * Retrieves the current in-memory {@code edgeRuntimeId}, or {@code null} if not yet registered.
@@ -78,6 +80,11 @@ public class RuntimeRegistrationService {
                 loadExistingIdentity(deviceIdFile);
             } else {
                 registerAndPersist(deviceIdFile);
+            }
+
+            // Transition state from UNREGISTERED -> IDLE if registration succeeded and no model loaded yet
+            if (activeModelManager.getRuntimeState() == RuntimeState.UNREGISTERED) {
+                activeModelManager.setRuntimeState(RuntimeState.IDLE);
             }
         } catch (AiConnexClientException e) {
             // Recommendation #6 — never block inference

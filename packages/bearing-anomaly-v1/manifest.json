@@ -1,0 +1,6 @@
+{
+  "packageId": "bearing-anomaly-v1",
+  "version": "1.0.0",
+  "modelFile": "model.onnx",
+  "schemaVersion": "1.0"
+}

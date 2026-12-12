@@ -44,6 +44,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequiredArgsConstructor
 @Slf4j
+@CrossOrigin
 public class ModelController {
 
     private final ActiveModelManager         activeModelManager;
@@ -51,6 +52,14 @@ public class ModelController {
     private final ModelDeploymentService     modelDeploymentService;
     private final DeploymentService          deploymentService;
     private final MetricsTracker             metricsTracker;
+    private final com.iconnex.edge.infrastructure.InferenceEngine inferenceEngine;
+
+    private final java.util.concurrent.ExecutorService deploymentExecutor = 
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "deployment-worker");
+            t.setDaemon(true);
+            return t;
+        });
 
     // ── GET /api/v1/models/current ────────────────────────────────────────────
 
@@ -87,13 +96,13 @@ public class ModelController {
         metricsTracker.addEvent("Accepted install request for URL: " + request.getDownloadUrl());
         log.info("[INSTALL] Triggering async package installation for URL: {}", request.getDownloadUrl());
 
-        new Thread(() -> {
+        deploymentExecutor.submit(() -> {
             try {
                 packageInstallationService.installPackage(request.getDownloadUrl(), request.getChecksum());
             } catch (Exception e) {
                 log.error("[INSTALL] Asynchronous package installation failed", e);
             }
-        }, "pkg-install-" + System.currentTimeMillis()).start();
+        });
 
         return ResponseEntity.accepted().build();
     }
@@ -125,13 +134,13 @@ public class ModelController {
         metricsTracker.addEvent("Accepted AI ConneX deployment install. ref=" + deploymentRefId);
         log.info("[DEPLOY-INSTALL] Triggering async AI ConneX deployment. ref={}", deploymentRefId);
 
-        new Thread(() -> {
+        deploymentExecutor.submit(() -> {
             try {
                 deploymentService.resolveAndInstall(deploymentRefId);
             } catch (Exception e) {
                 log.error("[DEPLOY-INSTALL] AI ConneX deployment failed for ref={}", deploymentRefId, e);
             }
-        }, "pkg-deploy-" + System.currentTimeMillis()).start();
+        });
 
         return ResponseEntity.accepted().build();
     }
@@ -155,7 +164,18 @@ public class ModelController {
         log.warn("[ROLLBACK] Manual rollback triggered by {} — reason: '{}', targetPackageId: '{}'",
                  callerIp, request.getReason(), request.getTargetPackageId());
 
-        // Reject if a deployment operation is already holding the lock
+        // Guard manual rollback against busy deployment states
+        RuntimeState state = activeModelManager.getRuntimeState();
+        if (state == RuntimeState.DOWNLOADING || state == RuntimeState.VALIDATING
+                || state == RuntimeState.EXTRACTING || state == RuntimeState.DEPLOYING
+                || state == RuntimeState.LOADING || state == RuntimeState.UNLOADING
+                || state == RuntimeState.ROLLBACK_ACTIVE) {
+            metricsTracker.addEvent("Rollback request rejected: installation/deployment already in progress (state=" + state + ").");
+            log.warn("[ROLLBACK] Rejected: installation/deployment already in progress (state: {})", state);
+            return ResponseEntity.status(HttpStatus.CONFLICT).build();
+        }
+
+        // Reject if a deployment lock is currently held by another operation
         if (activeModelManager.deploymentLock.isLocked()
                 && !activeModelManager.deploymentLock.isHeldByCurrentThread()) {
             log.warn("[ROLLBACK] Rejected: deployment lock is currently held by another operation.");
@@ -165,16 +185,40 @@ public class ModelController {
         metricsTracker.addEvent("Manual rollback requested by " + callerIp + " — reason: " + request.getReason());
 
         // Execute rollback asynchronously to return immediately (#18 — non-blocking intent API)
-        new Thread(() -> {
+        deploymentExecutor.submit(() -> {
             try {
                 modelDeploymentService.rollbackCurrentDeployment(
                     "Manual rollback by " + callerIp + ": " + request.getReason());
             } catch (Exception e) {
                 log.error("[ROLLBACK] Asynchronous rollback failed", e);
             }
-        }, "pkg-rollback-" + System.currentTimeMillis()).start();
+        });
 
         return ResponseEntity.accepted().build();
+    }
+
+    // ── POST /api/v1/runtime/unload (Phase 3 Manual Unload) ──────────────────
+
+    /**
+     * Gracefully unloads the active model and releases all JNI/ONNX native memory resources.
+     */
+    @PostMapping("/api/v1/runtime/unload")
+    public ResponseEntity<java.util.Map<String, Object>> unloadCurrentModel() {
+        activeModelManager.deploymentLock.lock();
+        try {
+            if (activeModelManager.getActivePackage() == null) {
+                return ResponseEntity.ok(java.util.Map.of("message", "No active model to unload", "success", true));
+            }
+            log.info("[API-UNLOAD] API requested manual model unload.");
+            activeModelManager.setRuntimeState(RuntimeState.UNLOADING);
+            activeModelManager.unloadModel(inferenceEngine);
+            System.gc();
+            activeModelManager.setRuntimeState(RuntimeState.IDLE);
+            metricsTracker.addEvent("Manual model unload completed successfully.");
+            return ResponseEntity.ok(java.util.Map.of("message", "Model unloaded successfully", "success", true));
+        } finally {
+            activeModelManager.deploymentLock.unlock();
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
